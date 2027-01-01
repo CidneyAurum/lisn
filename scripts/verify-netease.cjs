@@ -158,7 +158,7 @@ async function inspect(){
  await picture('tracks')
  await click('.song-actions [title="播放"]')
  await until("S().playing && S().resolveInfo?.providerId==='account:netease' && __audio.currentTime>1 && __audio.webkitAudioDecodedByteCount>0",'real local decoding')
- await run('S().pause();S().setFullPlayer(true);true')
+ await run("localStorage.setItem('lisn:motion','off');S().pause();S().setFullPlayer(true);true")
  await until("document.querySelector('.lrc-translation')?.innerText==='测试一'",'translated line')
  await run("S().setFullPlayer(false);true")
  await click('.song-actions [title^="下载"]')

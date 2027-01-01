@@ -54,7 +54,7 @@ globalThis.fetch=async(addr,opts)=>{
     evidence.lookup='requested'
     const endpoint=new URL('https://music.163.com/api/cloudsearch/pc')
     endpoint.search=new URLSearchParams({s:evidence.query,type:'1',limit:'3',offset:'0'})
-    const response=await actualFetch(endpoint,{signal:opts?.signal,redirect:'error',headers:{'Accept':'application/json','User-Agent':'LISN/0.1.11 metadata-check (github.com/CidneyAurum/lisn)'}})
+    const response=await actualFetch(endpoint,{signal:opts?.signal,redirect:'error',headers:{'Accept':'application/json','User-Agent':'LISN/0.2.0 metadata-check (github.com/CidneyAurum/lisn)'}})
     evidence.lookup=response.status
     if(!response.headers.get('content-type')?.includes('json'))return deny()
     return response

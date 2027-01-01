@@ -1,33 +1,29 @@
-# 聆 LISN · Windows 播放维护说明
+# 聆 LISN · Windows 0.2.0
 
-适用于 v0.1.12 音源与播放修复版。保留 Electron 33、React 和 TypeScript。与 Android 端互导的是歌单 JSON，两个客户端的设置、文件路径和播放记录各自保存。
+## 播放台、队列与曲库
 
-## 使用
+- src/desk/useSession.ts 连接播放器、系统媒体键和托盘。进度事件只刷新相应控件和歌词，列表与弹窗不按帧重建。搜索结果、当前队列、网易云歌单和收藏分开管理。
+- 选择音频会加入曲库并播放。选择文件夹只登记位置，扫描子目录。library-refs.json 单独保存所选路径。丢失的目录不会自动删除，重新接入磁盘后可刷新。扫描跳过符号链接、空文件和点号开头的目录。导入歌单不会自动取得其中任意本地路径的读取能力。
+- 识别同目录同名图片、cover 或 folder 的 JPEG、PNG、WebP，加载失败时使用应用绘制的备用封面。支持同名 LRC、同名 .zh.lrc 和当前曲临时载入的时间轴。
+- 「音源与账号」管理账号与可选扩展。星澜用于播放，网易云和 QQ 检索扩展只参与元数据查询。脚本经用户手动启用，固定版本依摘要检查。使用自定义脚本前应自行确认来源。
+- 「桌面演出」支持静音预览、位置、字号、颜色和辉光。「桌面歌词」切换独立、点击穿透的透明窗口。播放时使用音频进度作锚点，短暂插值上限为 350 毫秒，暂停和跳转时立即校正。歌词偏移只改变显示时间，范围为前后五秒。
 
-- Ctrl K 聚焦全局搜索。按平台筛选后，点播、播放全部和存为歌单都使用可见列表。歌单可在首页新建或从 JSON 导入。
-- 当前音源及解析返回的音质在播放条和全屏页显示。选择的档位属于音质偏好，不能据此测量实际码率。音源返回低档位时保留原偏好。
-- 继续播放恢复上一次队列和位置。正常播放间隔约 10 秒保存位置，主动暂停立即保存。临近结尾时下次从头播放。最近播放仅在播放进度实际推进后记录，最多 30 首。
-- 本地音乐读取设置中选择的目录，支持 MP3 和 FLAC。同名 LRC 优先于内嵌歌词。清空历史不会删除歌单或音频文件。
-- 在音源中心展开某个来源可查看接口、播放记录、顺序、升级和回退。检测搜索或脚本接口无法证明歌曲可播。手动锁定只用选择的来源，切回自动会清除锁定。
+## 设计参照
 
-## 在线来源和插件管理
+本版在 LISN 现有媒体服务、用户授权和音频恢复能力上重建 Windows 播放台。以下链接说明架构参考，仓库本身不参与音乐取流。
 
-打开“音源中心”，按需选择「启用星澜」及「启用检索插件」。内置检索插件保留网易云和 QQ。启用星澜时同时检索酷我公开曲目元数据，停用星澜后自动停用该目录。接口注册、检索和音频输出分别计数，检索插件没有播放锁定入口。自定义脚本与用户授权的 HTTP 模板仍按个人配置处理。
-
-- 插件清单分别在 `shared/musicfree-subscription.json` 和 `shared/lx-catalog.json`。首次启用时下载，后续先读本机缓存。新收录脚本的网络内容及缓存均按固定版本的 SHA-256 检查，不接受摘要不符的替换。摘要只证明文件一致，无法保证作者、服务或第三方脚本安全。
-- 标准 MusicFree 歌曲保留插件原始字段。对旧版条目先读取对应平台的原生 ID。使用检索补全时，须匹配标题及歌手、已知时长误差不超过四秒。没有同一编号时必须是唯一结果，且专辑一致或时长吻合。
-- 根据[归档说明](https://github.com/pdone/lx-music-source/blob/main/archive/README.md)和[安全下架记录](https://github.com/pdone/lx-music-source/commit/07dca9589e)，旧版的 ikun、六音及独家音源已移出产品列表。旧锁定指向其中之一时恢复自动。旧配置可以从升级前的备份恢复。旧脚本不再自动加载。
-- 悬浮窗通过独立的就绪通知同步歌词和进度，暂停时保留画布。开关存入 desktopLyrics。官方窗口与主窗口不共享会话，各站点使用独立持久分区，关闭账号窗口不会删除账号。请在官网操作退出登录，切勿发送或粘贴 Cookie、密钥或令牌给其他人。
-- 自动选择时，独立服务优先。首个候选准备过慢时，在 650 毫秒后可预备同一首的备用地址，不并行下载两份音频。处于手动锁定、停用故障恢复或本地播放时不预取。新点播和暂停会取消旧请求。
-- `scripts/verify-subscription.cjs` 是显式运行的网络验证入口，仅允许清单指定的脚本文件和一项不带凭据的声道测试元数据检索。LX 解析回复在本机模拟，音频来自 QA 目录的单频测试音。它不验证外部商业曲库实播。
+- [MusicFree 的队列](https://github.com/maotoumao/MusicFree/blob/c7ba2797f5c0c4fb9582c9dfd2d8cb826053ad31/src/core/player/queue.ts)与[插件入口](https://github.com/maotoumao/MusicFree/blob/c7ba2797f5c0c4fb9582c9dfd2d8cb826053ad31/src/core/plugin/sourcePlugin.ts)分别处理播放顺序和来源。
+- [洛雪桌面歌词](https://github.com/lyswhut/lx-music-desktop/blob/bb3b3eff0b247b9ebe2ecc1d4e642d9420e7dcd9/src/renderer/core/lyric.ts)和[移动端歌词模块](https://github.com/lyswhut/lx-music-mobile/blob/ab57ea2355a4509f3cd46d90b46f911a8b3cd1fb/src/core/lyric.ts)展示了进度和偏移变更时的时间轴校正。
+- [Any Listen](https://github.com/any-listen/any-listen/blob/ff0385eb63ca329ff1b77c4d6570252c5a826565/packages/desktop/src/modules/player/state.ts)将播放器状态与窗口分开。[澜音](https://github.com/timeshiftsauce/CeruMusic/blob/64c90f5952c7a2a90962b11a96c8988e02cf595c/src/main/events/lyric.ts)提供桌面歌词状态回放的参考。
+- [BakaMusic](https://github.com/Zencok/BakaMusic/blob/68ebec528f761e869b50902a5a88a7cd1a4b32f9/src/amll-core/lyric-player/base/timeline.ts)展示歌词布局与时间计算的分工。LISN 使用自己的 TypeScript 排版和 Canvas 绘制逻辑，按同一句时间处理原文和译文。
 
 ## 我的网易云
 
 - 在侧栏选择「我的网易云」，可使用网易云 App 扫码。也可先在 LISN 内置官网窗口登录，再点「连接已登录的官网」。核验成功后才能浏览歌单。网页登录与扫码是两个会话，网站不确认登录时可使用扫码。
 - 本机账号凭据由 Electron 主进程管理。扫码会话通过系统加密保存，加密存储不可用时仅存于内存。网页模式使用隔离会话，不读取浏览器 Cookie。退出 LISN 中的连接会撤销临时播放地址和相关下载，官网仍须在官网窗口单独退出。
 - 在此页面搜索或打开歌单后点播放或下载。账号曲目不走第三方脚本。旧歌单使用网易云原始编号，也可锁定「网易云 · 我的账号」做同曲查找。登录过期、只允许试听、无下载权、无同版记录各有独立提示。曲目和收藏保留在本地，退出后再次点播账号曲目需重新连接。
-- 设置和全屏中可选中文、原文、双语。窗口、演出、桌面共用一条时间轴，最近的译文偏差不超过 500 毫秒，缺译时回到原文。切换时不重载歌曲。
-- 全屏和桌面共享 [LISN 的排版实现](shared/lyricLayout.ts)，参考 [LimbusLyricSimulator 的分行与时间轴设计](https://github.com/YouRanCoder/LimbusLyricSimulator/blob/9e1bbc8cd6488768bbd5b297c0f7b758445f39e1/ui/lyric_window.py)。使用播放器自身进度，不读取其他软件窗口或日志。外文优先在词间折行，译文独立排版。快句加快显示，遇长间奏每个字最多间隔 100 毫秒。
+- 设置和播放台中可选中文、原文、双语。窗口、演出、桌面共用一条时间轴，最近的译文偏差不超过 500 毫秒，缺译时回到原文。切换时不重载歌曲。
+- 播放台和桌面共享 [LISN 的排版实现](shared/lyricLayout.ts)，参考 [LimbusLyricSimulator 的分行与时间轴设计](https://github.com/YouRanCoder/LimbusLyricSimulator/blob/9e1bbc8cd6488768bbd5b297c0f7b758445f39e1/ui/lyric_window.py)。使用播放器自身进度，不读取其他软件窗口或日志。外文优先在词间折行，译文独立排版。快句加快显示，遇长间奏每个字最多间隔 100 毫秒。
 
 ## 账号过期提醒和短曲
 
@@ -45,6 +41,9 @@
 5. 选中音源会在主进程生成短期媒体地址。调试引用只面向开发和离线测试。脚本运行在限制动态代码生成的 VM 中，禁用后清理定时器和网络请求。只添加可信脚本，脚本执行环境并非独立的操作系统进程。依赖动态执行的旧插件可能无法初始化。
 
 ## 复测
+
+先运行 pnpm install --frozen-lockfile 和 pnpm run prepare:netease。推荐使用 Node 24。测试播放器请清除当前终端的 ELECTRON_RUN_AS_NODE。运行 scripts/test-audio.ps1 准备合成测试音后，执行 pnpm run test:studio 检查新播放台的窗口交互。可指定 LISN_QA_ASAR，以压缩包中的程序代码替代开发目录。
+
 
 安装项目依赖后，从仓库根目录运行下面的命令。界面回归需要本地 Chrome。真实解码检查需要 FFmpeg，可通过环境变量 `LISN_FFMPEG` 指定路径，也可使用已安装的 imageio_ffmpeg。
 
@@ -86,12 +85,12 @@ node scripts/ui-regression.mjs
 
 ```powershell
 .\scripts\build-windows.ps1
-.\scripts\verify-package.ps1 -Folder .\release\local-0.1.12
+.\scripts\verify-package.ps1 -Folder .\release\local-0.2.0
 ```
 
 脚本优先使用工作区 qa-local/electron 内与锁定版本匹配的官方运行时 ZIP。也可通过 `-ElectronArchive` 指定该 ZIP，校验值来自本机安装的 electron 依赖。没有 ZIP 时使用安装目录，缺少中文或英文语言包时会停止。输出写入新建目录，显式禁用发布。再次构建时通过 `-Output` 指定新目录。逐一比对 SHA256SUMS.txt 并执行 `scripts/test-audio.ps1 -Archive <包内 app.asar 的路径>` 验证最终代码。
 
 - 临时排障可在设置中关闭播放故障恢复，改为单路尝试。此开关不撤销数据保护和格式校验。
 - 音源升级先检查脚本接口，再切换实例。升级失败时继续使用原实例。可展开当前音源并回退到上一个通过校验的版本。
-- 设置、歌单及音源配置保留原字段，并按需保存 .original 和 .previous。主文件损坏时优先回读后者。导入、回退应用或人工恢复前先完全退出托盘程序并备份整个用户数据目录。可回到基线 v0.1.6，对应提交 5fb79c9。0.1.7 仍会放行上述提醒音。无需清空下载目录。
+- 设置、歌单及音源配置保留原字段，并按需保存 .original 和 .previous。主文件损坏时优先回读后者。导入、回退应用或人工恢复前先完全退出托盘程序并备份整个用户数据目录。可回到基线 [v0.1.12](https://github.com/CidneyAurum/lisn/releases/tag/v0.1.12)。旧客户端不会使用新增曲库位置。无需清空下载目录。
 - 诊断查看 Electron 用户数据目录下的 lisn.log。按 id 关联 open、started、progress、failure、recovered 和 stopped，记录错误类别、响应类型和时间位置。历史版本日志可能含歌曲信息，对外分享前请人工检查并脱敏。

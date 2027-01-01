@@ -1,7 +1,8 @@
 import { withTranslation } from '../../shared/lrc'
 import { ipcMain, dialog, shell, BrowserWindow, app } from 'electron'
 import fs from 'node:fs'
-import { readState, writeState, libraryPath } from './stateFiles'
+import { LocalLibrary, formats, siblingText, siblingArt } from './localLibrary'
+import { readState, writeState } from './stateFiles'
 import path from 'node:path'
 import type { PlaybackOptions, PlaybackReport } from '../../shared/playback'
 import { SourceRegistry } from './sources/registry'
@@ -37,6 +38,10 @@ function saveTemplates(p: string, templates: HttpSourceConfig[]): void {
 
 export function registerIpc(deps: IpcDeps): void {
   const { registry, lx, settings, downloads, mediaServer } = deps
+  const library = new LocalLibrary(path.join(app.getPath('userData'),'library-refs.json'),()=>settings.get().downloadDir)
+  const trusted = (event:Electron.IpcMainInvokeEvent) => {
+    if(event.sender!==deps.getWin()?.webContents || event.senderFrame!==event.sender.mainFrame)throw Error('只允许播放器访问曲库')
+  }
 
   const rebuildAndBroadcast = () => {
     const templates = loadTemplates(deps.templatesPath)
@@ -95,18 +100,20 @@ export function registerIpc(deps: IpcDeps): void {
       throw error
     } finally { if (id) resolving.delete(id) }
   })
-  ipcMain.handle('media:pic', (_e, song: Song) => registry.getPic(song))
-  ipcMain.handle('media:lyric', (_e, song: Song) => {
+  ipcMain.handle('media:pic', (e, song: Song) => {
+    trusted(e)
+    if(song.key.startsWith('local:'))return siblingArt(library.resolve(song.key.slice(6)))
+    return registry.getPic(song)
+  })
+  ipcMain.handle('media:lyric', async (e, song: Song) => {
+    trusted(e)
     // 本地文件:只认同名 .lrc 或 ID3 内嵌歌词,避免错配在线歌词
     if (song.key?.startsWith('local:')) {
       let fp: string
-      try { fp = libraryPath(settings.get().downloadDir, song.key.slice('local:'.length)) } catch { return null }
-      try {
-        const lrcPath = fp.replace(/\.(mp3|flac)$/i, '.lrc')
-        const zhPath = fp.replace(/\.(mp3|flac)$/i, '.zh.lrc')
-        if (fs.existsSync(lrcPath)) return withTranslation(fs.readFileSync(lrcPath, 'utf-8'),
-          fs.existsSync(zhPath) ? fs.readFileSync(zhPath,'utf8') : undefined)
-      } catch { /* next */ }
+      try { fp=library.resolve(song.key.slice(6)) } catch { return null }
+      const [original,translation]=await Promise.all([siblingText(fp,'.lrc'),siblingText(fp,'.zh.lrc')])
+      if(original || translation) return withTranslation(original,translation)
+      if(!/\.mp3$/i.test(fp))return null
       try {
         const tags: any = id3Read(fp)
         const uslt = tags?.unsynchronisedLyrics
@@ -263,29 +270,29 @@ export function registerIpc(deps: IpcDeps): void {
     const r = win ? await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'] }) : await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'] })
     return r.canceled ? null : r.filePaths[0]
   })
-  ipcMain.handle('library:scan', () => {
-    const dir = settings.get().downloadDir
-    const out: { filePath: string; name: string; artist: string; isFlac: boolean; size: number; mtime: number }[] = []
-    try {
-      for (const f of fs.readdirSync(dir)) {
-        const full = path.join(dir, f)
-        if (!fs.statSync(full).isFile()) continue
-        const m = f.match(/^(?:(.+?) - )?(.+)\.(mp3|flac)$/i)
-        if (!m) continue
-        const st = fs.statSync(full)
-        if (st.size > 0) out.push({ filePath: full, artist: m[1] || '未知歌手', name: m[2], isFlac: m[3].toLowerCase() === 'flac', size: st.size, mtime: st.mtimeMs })
-      }
-    } catch { /* 目录不存在 */ }
-    out.sort((a, b) => b.mtime - a.mtime)
-    return { dir, files: out }
+  ipcMain.handle('library:scan', (e)=>{trusted(e);return library.scan()})
+  ipcMain.handle('library:choose', async(e,kind:'folder'|'files')=>{
+    trusted(e)
+    const win=deps.getWin()
+    if(!win) return []
+    const dirs=kind==='folder'
+    const dialogResult=await dialog.showOpenDialog(win,dirs ? {title:'添加音乐文件夹',properties:['openDirectory']} :
+      {title:'选择音频文件',properties:['openFile','multiSelections'],filters:[{name:'音频',extensions:formats}]})
+    if(dialogResult.canceled)return []
+    return library.add(dialogResult.filePaths,dirs)
   })
-  ipcMain.handle('app:openPath', (_e, p: string) => {
-    const dir = settings.get().downloadDir
-    if (p === dir && fs.existsSync(dir) && fs.statSync(dir).isDirectory()) return shell.openPath(dir)
-    if (downloads.queue.some(item => item.status === 'completed' && item.filePath === p)) return shell.showItemInFolder(p)
-    shell.showItemInFolder(libraryPath(dir, p))
+  ipcMain.handle('library:forget',(e,ref:string)=>{trusted(e);library.forget(ref)})
+  ipcMain.handle('app:openPath', (e,p:string)=>{
+    trusted(e)
+    const dir=settings.get().downloadDir
+    if(p===dir && fs.existsSync(dir) && fs.statSync(dir).isDirectory())return shell.openPath(dir)
+    if(downloads.queue.some(item=>item.status==='completed' && item.filePath===p))return shell.showItemInFolder(p)
+    shell.showItemInFolder(library.resolve(p))
   })
-  ipcMain.handle('app:localStreamUrl', (_e, p: string) => mediaServer.localUrlFor(libraryPath(settings.get().downloadDir, p)))
+  ipcMain.handle('app:localStreamUrl',(e,p:string)=>{
+    trusted(e)
+    return mediaServer.localUrlFor(library.resolve(p))
+  })
   ipcMain.handle('app:version', () => app.getVersion())
 
   // ---------- 窗口控制 ----------

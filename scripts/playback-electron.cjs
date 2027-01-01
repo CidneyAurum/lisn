@@ -182,7 +182,7 @@ async function verify(win) {
   await until('S().sources?.providers.some(p=>p.id==="recovered") && S().settings')
   assert.equal(await run('S().settings.mode==="auto" && S().pinnedSourceId===null'),true)
   stats.retiredPinCleared = true
-  await capture('windows-home', '.spotlight')
+  await capture('windows-home', '.stage')
   const measure = async (name, action, minDuration) => {
     const start = Date.now()
     await run(action)
@@ -203,7 +203,7 @@ async function verify(win) {
     await until('A.currentTime > 10.4 && S().playing')
     if (name === 'MP3' && process.env.LISN_QA_CAPTURE) {
       await run('S().setFullPlayer(true)')
-      await capture('windows-playing', '.fp-cover .vinyl')
+      await capture('windows-playing', '.record-stack .disc')
       await run('S().setFullPlayer(false)')
     }
   }

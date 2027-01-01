@@ -4,7 +4,7 @@ import type { Song, DownloadItem, SourcesSnapshot, Settings, LibraryFile, UserPl
 import { PlaybackController, type PlayerState } from '../player/playbackController'
 import { applySongCovers, mergeSearchPage, queueIndex } from '../utils/playerState'
 
-export type View = 'netease' | 'discover' | 'search' | 'playlist' | 'downloads' | 'library' | 'sources' | 'settings' | 'recent' | 'favorites'
+export type View = 'stage' | 'lyrics' | 'netease' | 'discover' | 'search' | 'playlist' | 'downloads' | 'library' | 'sources' | 'settings' | 'recent' | 'favorites'
 
 export type PlaylistAction =
   | { kind: 'create' | 'import' }
@@ -27,7 +27,7 @@ interface AppState extends PlayerState {
   sources: SourcesSnapshot | null
   // 设置/库
   settings: Settings | null
-  library: { dir: string; files: LibraryFile[] } | null
+  library: import('../types').LibrarySnapshot | null
   // 歌单视图：kind=agg 聚合歌单（每日推荐）| kind=custom 自建歌单
   playlist:
     | { kind: 'agg'; title: string; sub: string; keyword: string; songs: Song[] }
@@ -43,6 +43,8 @@ interface AppState extends PlayerState {
   queue: Song[]
   queueIdx: number
   queueOpen: boolean
+  nextInQueue:(song:Song)=>void
+  dropFromQueue:(key:string)=>void
   // toast
   toast: { id: number; msg: string } | null
 
@@ -138,7 +140,7 @@ function pumpPics(): void {
 const restored = restoreQueue(localStorage)
 
 export const useStore = create<AppState>((set, get) => ({
-  view: 'discover',
+  view: 'stage',
   keyword: '',
   results: [],
   searching: false,
@@ -170,7 +172,23 @@ export const useStore = create<AppState>((set, get) => ({
     try { localStorage.removeItem('lisn-recent') } catch { /* 本地空间不可用 */ }
   },
   ...restored,
-  queueOpen: false,
+  queueOpen:false,
+  nextInQueue:song=>{
+    const st=get()
+    if(!st.current){void st.play(song,[song]);return}
+    if(st.current.key===song.key){st.showToast('这首歌正在播放');return}
+    const next=st.queue.filter(q=>q.key!==song.key)
+    let idx=next.findIndex(q=>q.key===st.current?.key)
+    if(idx<0){next.unshift(st.current);idx=0}
+    next.splice(idx+1,0,song)
+    set({queue:next,queueIdx:idx});st.showToast('已添加到下一首')
+  },
+  dropFromQueue:key=>{
+    const st=get()
+    if(st.current?.key===key)return
+    const queue=st.queue.filter(q=>q.key!==key)
+    set({queue,queueIdx:queue.findIndex(s=>s.key===st.current?.key)})
+  },
   toast: null,
   streamUrl: null,
   stage: 'idle',
@@ -187,7 +205,7 @@ export const useStore = create<AppState>((set, get) => ({
   manualBlocked: null,
   pinnedSourceId: null,
 
-  setView: (v) => set({ view: v }),
+  setView: (v) => set({ view: v,queueOpen:false, fullPlayer:false }),
   setKeyword: (k) => set({ keyword: k }),
 
   doSearch: async (kw) => {
@@ -267,7 +285,7 @@ export const useStore = create<AppState>((set, get) => ({
     void get().play(queue[prev], queue)
   },
 
-  setFullPlayer: (v: boolean) => set({ fullPlayer: v }),
+  setFullPlayer: (v:boolean) => set({fullPlayer:v,queueOpen:false}),
   clearSearchHistory: () => {
     set({ searchHistory: [] })
     try { localStorage.removeItem('lisn-search-history') } catch { /* ignore */ }

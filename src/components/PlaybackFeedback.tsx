@@ -48,7 +48,7 @@ export function PlaybackFeedback({ full = false }: { full?: boolean }) {
   const platformName = resolveInfo?.providerId === 'lx:pack-xinglan'
     ? ({kw:'酷我',wy:'网易云',tx:'QQ',kg:'酷狗'} as Record<string,string>)[resolveInfo.platform] : undefined
   const selected = resolveInfo?.quality.toUpperCase()
-  const label = local ? '本地 · ' + (current.key.toLowerCase().endsWith('.flac') ? 'FLAC' : 'MP3')
+  const label = local ? '本地 · ' + (current.key.split('.').pop()?.toUpperCase() || '音频')
     : selected ? ([source,platformName].filter(Boolean).join(' / ') + ' · ' + selected + (selected !== quality.toUpperCase() ? '  (首选 ' + quality.toUpperCase() + ')' : '')) : '点击继续播放'
   return <span className="playback-status" title={label}>
     {stage === 'playing' && <AudioLines size={12} />}<span>{label}</span>

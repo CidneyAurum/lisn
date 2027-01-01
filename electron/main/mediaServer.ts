@@ -158,10 +158,12 @@ export class MediaServer {
     if (!ticket.local) { await this.proxyStream(ticket, req, res); return }
     if (ticket.local) {
       const p = ticket.target
-      if (!/\.(mp3|flac|lrc)$/i.test(p) || !fs.existsSync(p)) { res.writeHead(404); res.end(); return }
+      if (!/\.(mp3|flac|lrc|wav|ogg|opus|aac|m4a)$/i.test(p) || !fs.existsSync(p)) { res.writeHead(404); res.end(); return }
       const stat = fs.statSync(p)
       if (!stat.isFile()) { res.writeHead(404); res.end(); return }
-      const ctype = /\.flac$/i.test(p) ? 'audio/flac' : /\.lrc$/i.test(p) ? 'text/plain; charset=utf-8' : 'audio/mpeg'
+      const ext=p.split('.').pop()!.toLowerCase()
+      const ctype=({flac:'audio/flac',wav:'audio/wav',ogg:'audio/ogg',opus:'audio/ogg',aac:'audio/aac',
+        m4a:'audio/mp4',lrc:'text/plain; charset=utf-8'} as Record<string,string>)[ext] ?? 'audio/mpeg'
       let start = 0; let end = stat.size - 1
       if (req.headers.range) {
         const range = parseRange(req.headers.range)

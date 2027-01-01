@@ -26,9 +26,12 @@ interface Props {
   lines: LrcLine[]
   getPositionSec: () => number
   onSeek?: (ms: number) => void
+  color?:string
+  stroke?:string
+  zoom?: number
 }
 
-export function LimbusPerformance({ lines, getPositionSec, onSeek }: Props) {
+export function LimbusPerformance({ lines, getPositionSec, onSeek, color=TEXT_COLOR, stroke=STROKE_COLOR,zoom=1 }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const propsRef = useRef({ lines, getPositionSec, onSeek })
   propsRef.current = { lines, getPositionSec, onSeek }
@@ -45,8 +48,11 @@ export function LimbusPerformance({ lines, getPositionSec, onSeek }: Props) {
     const resize = () => {
       const rect = canvas.parentElement?.getBoundingClientRect()
       if (rect) {
-        canvas.width = Math.max(320, Math.floor(rect.width))
-        canvas.height = Math.max(240, Math.floor(rect.height))
+        const width=Math.max(320,Math.floor(rect.width))
+        const height=Math.max(240,Math.floor(rect.height))
+        // ResizeObserver 在首次绘制后还会回调。重复赋值会清空暂停中的画布。
+        if(canvas.width!==width)canvas.width=width
+        if(canvas.height!==height)canvas.height=height
       }
     }
     resize()
@@ -60,6 +66,8 @@ export function LimbusPerformance({ lines, getPositionSec, onSeek }: Props) {
     let shakeSeed: number[] = []
     let activeBlock: LyricBlock | undefined
     let blockKey = ''
+    let priorTime = -1
+    let priorWidth = 0, priorHeight = 0
 
     const setFont = (px: number) => {
       ctx.font = `bold ${px}px "Microsoft YaHei", "PingFang SC", sans-serif`
@@ -72,12 +80,18 @@ export function LimbusPerformance({ lines, getPositionSec, onSeek }: Props) {
         renderedLines = lrcLines
         lastLineIdx = -1
         blockKey = ''
+        priorTime=-1
         fading.length = 0
       }
       const W = canvas.width
       const H = canvas.height
       const now = performance.now()
       const posMs = getPositionSec() * 1000
+      if (priorTime===posMs && priorWidth===W && priorHeight===H && !fading.length) {
+        raf=requestAnimationFrame(render)
+        return
+      }
+      priorTime=posMs;priorWidth=W;priorHeight=H
 
       ctx.clearRect(0, 0, W, H)
 
@@ -134,9 +148,9 @@ export function LimbusPerformance({ lines, getPositionSec, onSeek }: Props) {
         for (const glyph of b.glyphs) {
           const x=glyph.x-b.width/2
           const y=glyph.y+b.size
-          ctx.fillStyle=STROKE_COLOR
+          ctx.fillStyle=stroke
           ctx.fillText(glyph.char,x+2,y+2)
-          ctx.fillStyle=TEXT_COLOR
+          ctx.fillStyle=color
           ctx.fillText(glyph.char,x,y)
         }
         ctx.restore()
@@ -146,7 +160,7 @@ export function LimbusPerformance({ lines, getPositionSec, onSeek }: Props) {
       if (line) {
         const key=[cur,W,H].join('/')
         if(!activeBlock||blockKey!==key) {
-          activeBlock=lyricBlock(line,W*.89,H*.86,Math.min(44,Math.max(22,W/18)),(ch,px)=>{
+          activeBlock=lyricBlock(line,W*.89,H*.86,Math.min(44,Math.max(22,W/18))*zoom,(ch,px)=>{
             setFont(px)
             return ctx.measureText(ch).width
           })
@@ -163,24 +177,24 @@ export function LimbusPerformance({ lines, getPositionSec, onSeek }: Props) {
         for (const [i,glyph] of b.glyphs.entries()) {
           const x=left+glyph.x
           const y=top+glyph.y+b.size
-          const jx = Math.sin(now / 90 + shakeSeed[i] * 7) * 2.2
-          const jy = Math.cos(now / 110 + shakeSeed[i] * 11) * 1.6
+          const jx = Math.sin(now / 90 + shakeSeed[i] * 7) * Math.min(1.7,b.size*.035)
+          const jy = Math.cos(now / 110 + shakeSeed[i] * 11) * Math.min(1.2,b.size*.03)
           if (i < shown) {
             ctx.save()
             ctx.globalAlpha = 0.85
-            ctx.fillStyle = STROKE_COLOR
-            ctx.fillText(glyph.char, x + jx + 2.5, y + jy + 2.5)
+            ctx.fillStyle = stroke
+            ctx.fillText(glyph.char, x + jx + Math.min(2.5,b.size*.065), y + jy + Math.min(2.5,b.size*.065))
             ctx.fillStyle = '#0d0d0d'
             ctx.globalAlpha = 0.6
             ctx.fillText(glyph.char, x + jx + 1.2, y + jy + 1.2)
-            ctx.fillStyle = TEXT_COLOR
+            ctx.fillStyle = color
             ctx.globalAlpha = 1
             ctx.fillText(glyph.char, x + jx, y + jy)
             ctx.restore()
           } else {
             ctx.save()
             ctx.globalAlpha = 0.12
-            ctx.fillStyle = TEXT_COLOR
+            ctx.fillStyle = color
             ctx.fillText(glyph.char, x, y)
             ctx.restore()
           }
@@ -208,7 +222,7 @@ export function LimbusPerformance({ lines, getPositionSec, onSeek }: Props) {
       cancelAnimationFrame(raf)
       ro.disconnect()
     }
-  }, [])
+  }, [color,stroke,zoom])
 
   // 点击左/右半区 = 上一行/下一行起点
   const handleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {

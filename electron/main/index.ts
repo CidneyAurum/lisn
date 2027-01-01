@@ -68,10 +68,10 @@ function createWindow(): void {
     width: bounds.width,
     height: bounds.height,
     ...(bounds.x != null ? { x: bounds.x, y: bounds.y } : {}),
-    minWidth: 1120,
-    minHeight: 720,
+    minWidth: 980,
+    minHeight: 660,
     frame: false,
-    backgroundColor: '#07090f',
+    backgroundColor: '#141412',
     show: false,
     icon: path.join(app.getAppPath(), 'build/icon.png'),
     webPreferences: {
@@ -191,6 +191,7 @@ app.whenReady().then(async () => {
   let overlayReady = false
   let latestLyrics: unknown
   let latestTime = 0
+  let advancing=false
   const notify = () => {
     if (win && !win.isDestroyed()) win.webContents.send('limbus:state', enabled)
   }
@@ -202,7 +203,7 @@ app.whenReady().then(async () => {
     if (!enabled) return
     sendToOverlay('limbus:config', settings.get().limbus ?? {})
     if (latestLyrics) sendToOverlay('overlay:lyrics', latestLyrics)
-    sendToOverlay('overlay:pos', latestTime)
+    sendToOverlay('overlay:pos',{sec:latestTime,advancing})
     if (win && !win.isDestroyed()) win.webContents.send('overlay:repush')
   }
   ipcMain.on('overlay:lyrics', (e, data) => {
@@ -210,10 +211,11 @@ app.whenReady().then(async () => {
     latestLyrics = data
     sendToOverlay('overlay:lyrics', data)
   })
-  ipcMain.on('overlay:pos', (e, sec) => {
+  ipcMain.on('overlay:pos', (e, sec, running) => {
     if (e.sender !== win?.webContents || !enabled || !Number.isFinite(sec)) return
     latestTime = Math.max(0, sec)
-    sendToOverlay('overlay:pos', latestTime)
+    advancing=running===true
+    sendToOverlay('overlay:pos',{sec:latestTime,advancing})
   })
   ipcMain.on('limbus:setPos', () => placeLimbusOverlay())
   ipcMain.on('limbus:setConfig', (e, cfg) => {
@@ -270,16 +272,18 @@ app.whenReady().then(async () => {
       if (!ow.isDestroyed()) ow.destroy()
     })
   }
-  ipcMain.handle('limbus:toggle', () => {
+  ipcMain.handle('limbus:toggle', (event,temporary=false) => {
+    if(event.sender!==win?.webContents)throw Error('请从播放器打开歌词')
     enabled = !enabled
     try {
       if (enabled) showLyrics()
       else {
         latestLyrics = undefined
         latestTime = 0
+        advancing=false
         limbusOverlay?.hide()
       }
-      settings.patch({ desktopLyrics: enabled })
+      if(temporary!==true)settings.patch({ desktopLyrics: enabled })
     } catch (error) {
       enabled = !!limbusOverlay?.isVisible()
       notify()

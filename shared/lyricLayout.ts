@@ -57,7 +57,7 @@ export function lyricBlock(line: Pick<LrcLine,'text'|'translation'>, maxWidth:nu
     const translationSize=size*.74
     const top=wrap(normal,size,width,Math.min(4,size*.09),measure)
     const bottom=wrap(translated,translationSize,width,0,measure)
-    const left=top.length*size*1.38
+    const left=top.length*size*1.54
     const translateY=left+(bottom.length ? size*.13:0)
     const blockHeight=translateY+bottom.length*translationSize*1.4
     const blockWidth=Math.max(0,...top.map(row=>row.width),...bottom.map(row=>row.width))
@@ -68,7 +68,7 @@ export function lyricBlock(line: Pick<LrcLine,'text'|'translation'>, maxWidth:nu
     const glyphs=top.flatMap((row,i)=>{
       let x=(blockWidth-row.width)*.5
       return row.chars.map((char,j)=>{
-        const glyph={char,x,y:i*size*1.38}
+        const glyph={char,x,y:i*size*1.54}
         x+=row.advances[j]
         return glyph
       })

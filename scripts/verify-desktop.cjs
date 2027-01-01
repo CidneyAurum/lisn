@@ -129,27 +129,28 @@ async function inspect() {
   test('恢复桌面歌词开关，未播放时悬浮窗有反馈')
   const song={key:'art-1',name:'LISN Test',artist:'QA',picUrl:'https://blocked.invalid/broken.jpg',origins:[{providerId:'sample',platform:'kw',songId:'1234',extra:{mfItem:{artwork:samplePNG}}}]}
   const select=async item=>run('__store.setState({current:'+JSON.stringify(item)+',queue:['+JSON.stringify(item)+'],queueIdx:0});true')
+  await picture(main,'fresh')
   await select(song)
-  const ready="document.querySelector('.dock-cover [data-art=ready] img')?.naturalWidth>0"
+  const ready="document.querySelector('.to-stage [data-art=ready] img')?.naturalWidth>0"
   await until(()=>run(ready),'alternate cover')
   test('坏链接自动切换到同曲备用图片')
   await select({...song,key:'art-2',origins:[]})
-  await until(()=>run("!!document.querySelector('.dock-cover [data-art=empty]')&&!document.querySelector('.dock-cover img')"),'placeholder')
+  await until(()=>run("!!document.querySelector('.to-stage [data-art=empty]')&&!document.querySelector('.to-stage img')"),'placeholder')
   test('所有封面均失败时显示本地图标')
   if(covers.length===2){
     await select({...song,key:'cover-test',name:'Cover QA',artist:'LISN',picUrl:covers[0],
       origins:[{providerId:'legacy',platform:'kw',songId:'001',extra:{mfItem:{artwork:covers[0]}}},
         {providerId:'legacy2',platform:'tx',songId:'002',extra:{mfItem:{artwork:covers[1]}}}]})
     await until(()=>run(ready),'verified album',17500)
-    const data=await run("(()=>{const i=document.querySelector('.dock-cover img');return [new URL(i.currentSrc).hostname,i.naturalWidth,i.naturalHeight]})()")
+    const data=await run("(()=>{const i=document.querySelector('.to-stage img');return [new URL(i.currentSrc).hostname,i.naturalWidth,i.naturalHeight]})()")
     assert(data[1]>=60 && data[2]>=60)
     test('截图同曲封面实际解码 '+data.join(' '))
     await wait(2300)
     await until(()=>run(ready),'stable album')
     await picture(main,'repaired-cover')
-    assert(await run(ready+" && getComputedStyle(document.querySelector('.dock-cover img')).visibility==='visible'"))
+    assert(await run(ready+" && getComputedStyle(document.querySelector('.to-stage img')).visibility==='visible'"))
     await run('S().setFullPlayer(true);true')
-    await until(()=>run("document.querySelector('.fp-cover [data-art=ready] img')?.naturalWidth>=60"),'full cover')
+    await until(()=>run("document.querySelector('.record-stack [data-art=ready] img')?.naturalWidth>=60"),'full cover')
     await run('S().setFullPlayer(false);true')
   }
   const item={key:'local:'+qaTrack,name:'Local QA',artist:'LISN',origins:[]}
@@ -173,6 +174,7 @@ async function inspect() {
     await until(()=>run("S().settings.lyricLanguage==="+JSON.stringify(mode)),'saved mode')
   }
   const pauseAt=await run('A.currentTime')
+  if(await run("document.querySelector('.motion-btn')?.getAttribute('aria-pressed')==='true'"))await run("document.querySelector('.motion-btn').click();true")
   await change('both')
   await until(()=>run("document.querySelector('.lrc-line.on .lrc-translation')?.textContent==='测试二'"),'bilingual row')
   await until(async()=>await onOverlay("document.querySelector('canvas').dataset.rows")==='2' && await pixels()>50,'overlay translation')
@@ -200,13 +202,18 @@ async function inspect() {
   await run("document.querySelector('[title^=Limbus]').click();true")
   await until(()=>run("document.querySelector('.fp-limbus canvas')?.dataset.rows==='2'"),'performance translation')
   await until(async()=>separate(await rowBands(run,'.fp-limbus canvas')),'overlapping bilingual performance')
+  await wait(550)
+  assert(separate(await rowBands(run,'.fp-limbus canvas')),'暂停画面在首次布局后被清除')
   await picture(main,'bilingual-performance')
   await run('A.currentTime=17.10;true')
   await until(()=>run("Number(document.querySelector('.fp-limbus canvas')?.dataset.renderedRows)>=3"),'multi-row performance')
   await until(()=>onOverlay("Number(document.querySelector('canvas')?.dataset.renderedRows)>=3"),'multi-row overlay')
   await wait(1400)
+  await picture(main,'wrapped-performance')
+  await picture(overlay,'wrapped-overlay')
   for(const [execute,selector] of [[onOverlay,'canvas'],[run,'.fp-limbus canvas']]){
     const rows=await rowBands(execute,selector)
+    console.log('CHECK 文字分区 '+selector+' '+JSON.stringify(rows))
     assert(rows.length>=3,'长句没有独立折行')
     const safe=await execute('('+(() => {
       const c=document.querySelector('CANVAS_QA')
@@ -219,8 +226,6 @@ async function inspect() {
     }).toString().replace('CANVAS_QA',selector)+')()')
     assert(safe,'字形超出屏幕')
   }
-  await picture(main,'wrapped-performance')
-  await picture(overlay,'wrapped-overlay')
   test('原文和译文分别折行，短句切换前完成，无字形碰到画布边缘')
   await run('A.currentTime=10;true')
   await until(async()=>await onOverlay("document.querySelector('canvas')?.dataset.renderedRows")==='2','seek back')
@@ -245,7 +250,7 @@ async function inspect() {
   await until(async()=>await text()==='waiting' && await pixels()>25,'missing lyrics')
   test('无时间轴时显示曲目信息，不残留旧歌词')
   await run("S().setView('sources');true")
-  await until(()=>run("document.querySelectorAll('.official-actions button').length===2"),'official entry')
+  await until(()=>run("document.querySelectorAll('.callout button').length===2"),'official entry')
   await picture(main,'sources')
   assert.equal(await run("glass.openOfficial({site:'bad'}).then(()=>true,()=>false)"),false)
   if(live){await account('wy');await account('tx')}

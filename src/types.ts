@@ -104,10 +104,12 @@ export interface Settings {
   limbus?: { color: string; stroke: string; fontSize: number; glow: boolean; position: 'top' | 'center' | 'bottom' }
 }
 
+export type LibrarySnapshot = {dir:string; files:LibraryFile[]; folders?:string[]; singles?:string[]; unavailable?:number; limited?:boolean}
 export interface LibraryFile {
   filePath: string
   name: string
   artist: string
+  format?: string
   isFlac: boolean
   size: number
   mtime: number
@@ -190,7 +192,9 @@ export interface GlassApi {
   getSettings(): Promise<Settings>
   patchSettings(p: Partial<Settings>): Promise<Settings>
   pickFolder(): Promise<string | null>
-  libraryScan(): Promise<{ dir: string; files: LibraryFile[] }>
+  chooseMusic(kind:'folder'|'files'):Promise<string[]>
+  forgetMusic(ref:string):Promise<void>
+  libraryScan(): Promise<LibrarySnapshot>
   openPath(p: string): Promise<void>
   localStreamUrl(p: string): Promise<string>
   minimize(): void
@@ -198,12 +202,12 @@ export interface GlassApi {
   close(): void
   onQueue(cb: (items: DownloadItem[]) => void): () => void
   overlayPushLyrics(data: { loading?: boolean; lines: { timeMs: number; text: string; translation?: string }[]; title: string; artist: string }): void
-  overlayPushPos(sec: number): void
+  overlayPushPos(sec: number, running?:boolean): void
   overlaySetPos(pos: string): void
   onLimbusState(cb: (visible: boolean) => void): () => void
   overlaySetConfig(cfg: unknown): void
   onLimbusConfig(cb: (cfg: unknown) => void): () => void
-  limbusToggle(): Promise<boolean>
+  limbusToggle(temporary?:boolean): Promise<boolean>
   limbusVisible(): Promise<boolean>
   onOverlayRepush(cb: () => void): () => void
   onTrayControl(cb: (action: string) => void): () => void

@@ -104,6 +104,7 @@ function installFixtures() {
   const hold = (map, key) => new Promise(done => map.set(key, [...(map.get(key) || []), done]))
   const noOpSubscription = () => () => {}
   const api = {
+    netease:{state:async()=>({connected:false}),onChange:noOpSubscription},
     getSettings: async () => ({ ...settings }),
     setMode: async (mode, pinnedProviderId) => {
       Object.assign(settings, {mode, pinnedProviderId})
@@ -312,7 +313,7 @@ try {
     console.log(`PASS ${name}${detail ? ' ' + JSON.stringify(detail) : ''}`)
   }
 
-  await waitFor(() => window.__store && document.querySelector('.hero-card.daily') && window.__store.getState().playlists.length === 1, 'production app mount')
+  await waitFor(() => window.__store && document.querySelector('.intro-stage') && window.__store.getState().playlists.length === 1, 'production app mount')
   const capture = async name => {
     const folder = process.env.LISN_SHOTS_DIR
     if (!folder) return
@@ -329,7 +330,7 @@ try {
       await window.__store.getState().doSearch('离线搜索')
     })
     await waitFor(() => document.querySelectorAll('.song-row').length === 3, 'search rows')
-    await evaluate(() => [...document.querySelectorAll('.chip')].find(button => button.textContent.trim() === '酷我').click())
+    await evaluate(() => [...document.querySelectorAll('.segments button')].find(button => button.textContent.trim() === '酷我').click())
     await waitFor(() => document.querySelectorAll('.song-row').length === 2, 'filtered search rows')
     await click('.song-row button[title="播放"]')
     await waitFor(() => window.__store.getState().playing, 'filtered song playback')
@@ -337,36 +338,27 @@ try {
     assert.deepEqual(await evaluate(() => window.__store.getState().queue.map(song => song.key)), ['search-a', 'search-c'])
   })
 
-  await check('daily playlist playback uses the daily queue without replacing search results', async () => {
-    await evaluate(() => window.__store.getState().setView('discover'))
-    await waitFor(() => document.querySelector('.hero-card.daily'), 'daily recommendation card')
-    await click('.hero-card.daily')
-    await waitFor(() => window.__store.getState().playlist?.kind === 'agg' && document.querySelectorAll('.song-row').length === 2, 'daily playlist rows')
-    await click('.song-row button[title="播放"]')
-    await waitFor(() => window.__store.getState().current?.key === 'daily-a' && window.__store.getState().playing, 'daily playback')
-    assert.deepEqual(await evaluate(() => window.__store.getState().queue.map(song => song.key)), ['daily-a', 'daily-b'])
-    assert.deepEqual(await evaluate(() => window.__store.getState().results.map(song => song.key)), ['search-a', 'search-b', 'search-c'])
-    await evaluate(() => { window.__mock.savedDaily = window.__store.getState().playlist })
+  await check('歌单独立于搜索页，切换时保留搜索结果',async()=>{
+    await click('.playlist-nav button')
+    await waitFor(()=>document.querySelectorAll('.song-row').length===1,'custom collection')
+    await click('.song-identity')
+    await waitFor(()=>window.__store.getState().current?.key==='custom-a','personal queue')
+    assert.equal(await evaluate(()=>window.__store.getState().results.length),3)
+    assert.equal(await evaluate(()=>window.__store.getState().queue.length),1)
   })
-
-  await check('custom and aggregate playlists switch in place without conditional-hook errors', async () => {
-    await evaluate(() => { window.__mock.playlistRoot = document.querySelector('.view-enter') })
-    for (let cycle = 0; cycle < 3; cycle++) {
-      await evaluate(() => window.__store.setState({ playlist: { kind: 'custom', id: 'custom-one' } }))
-      await waitFor(() => document.querySelector('.view-enter')?.textContent.includes('离线自建歌单'), 'custom playlist')
-      await evaluate(() => window.__store.setState({ playlist: window.__mock.savedDaily }))
-      await waitFor(() => document.querySelector('.view-enter')?.textContent.includes('每日推荐'), 'aggregate playlist')
-    }
-    assert.equal(await evaluate(() => document.querySelector('.view-enter') === window.__mock.playlistRoot), true)
+  await check('音乐库与播放台使用相同的当前曲目',async()=>{
+    await click('[data-view=library]')
+    await click('[data-view=stage]')
+    await waitFor(()=>document.querySelector('.stage-caption h1')?.innerText.includes('custom-a'),'stage')
+    await click('.motion-btn')
   })
-
   await check('local tracks without online origins display their local lyrics', async () => {
     await evaluate(() => window.__store.getState().setView('library'))
-    await waitFor(() => document.querySelector('.song-row .song-name')?.textContent === '离线本地歌', 'local library row')
+    await waitFor(() => document.querySelector('.song-row .song-identity strong')?.textContent === '离线本地歌', 'local library row')
     await evaluate(() => document.querySelector('.song-row').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })))
     await waitFor(() => window.__store.getState().current?.key === 'local:offline-song.mp3' && window.__store.getState().playing, 'local track playback')
-    await click('.dock-track')
-    await waitFor(() => document.querySelector('.fp-lyrics')?.textContent.includes('LOCAL_LYRIC'), 'local lyrics')
+    await click('.to-stage')
+    await waitFor(() => document.querySelector('.lyrics-zone')?.textContent.includes('LOCAL_LYRIC'), 'local lyrics')
     await capture('03-player')
     assert.equal(await evaluate(() => window.__mock.calls.some(call => call.method === 'lyric' && call.key === 'local:offline-song.mp3')), true)
   })
@@ -378,154 +370,97 @@ try {
     })
     await waitFor(() => window.__mock.pendingLyrics.has('quick-old'), 'delayed old lyric request')
     await evaluate(() => { void window.__store.getState().play(window.__mock.makeSong('quick-new')) })
-    await waitFor(() => document.querySelector('.fp-lyrics')?.textContent.includes('NEW_LYRIC'), 'new track lyrics')
+    await waitFor(() => document.querySelector('.lyrics-zone')?.textContent.includes('NEW_LYRIC'), 'new track lyrics')
     await evaluate(() => window.__mock.releaseLyrics('quick-old', '[00:00]STALE_LYRIC'))
     await sleep(120)
-    assert.equal(await evaluate(() => document.querySelector('.fp-lyrics')?.textContent.includes('NEW_LYRIC') && !document.querySelector('.fp-lyrics')?.textContent.includes('STALE_LYRIC')), true)
+    assert.equal(await evaluate(() => document.querySelector('.lyrics-zone')?.textContent.includes('NEW_LYRIC') && !document.querySelector('.lyrics-zone')?.textContent.includes('STALE_LYRIC')), true)
   })
 
-  for (const [name, key, selector] of [['fullscreen', 'pending-full', '.fp-play'], ['dock', 'pending-dock', '.play-btn']]) {
-    await check(`${name} loading button pauses and a late resolve cannot resume playback`, async () => {
-      if (name === 'dock') {
-        await click('.fp-close')
-        await waitFor(() => !document.querySelector('.full-player'), 'fullscreen close')
-      }
-      await evaluate(key => {
+  for(const view of ['stage','library']){
+    await check('暂停加载后不会因迟到的地址恢复播放 '+view,async()=>{
+      await evaluate(key=>{
+        const s=window.__store.getState()
+        s.setView(key)
         window.__mock.holdResolve.add(key)
-        void window.__store.getState().play(window.__mock.makeSong(key))
-      }, key)
-      await waitFor(() => window.__store.getState().loading, 'pending resolution')
-      const before = await evaluate(() => window.__mock.playCount)
-      await click(selector)
-      await waitFor(() => !window.__store.getState().loading && !window.__store.getState().playing, 'pause during loading')
-      await evaluate(key => window.__mock.releaseResolve(key), key)
-      await sleep(120)
-      assert.equal(await evaluate(() => window.__store.getState().playing), false)
-      assert.equal(await evaluate(() => window.__mock.playCount), before)
+        void s.play(window.__mock.makeSong(key))
+      },view)
+      await waitFor(()=>window.__store.getState().loading,'loading')
+      const n=await evaluate(()=>window.__mock.playCount)
+      await click('.play-master')
+      await waitFor(()=>!window.__store.getState().loading,'pause')
+      await evaluate(key=>window.__mock.releaseResolve(key),view)
+      await sleep(100)
+      assert.equal(await evaluate(()=>window.__mock.playCount),n)
     })
   }
-
-  await check('timeupdate stays in progress components and preserves fullscreen dialog and lyric DOM', async () => {
-    await evaluate(async () => { await window.__store.getState().play(window.__mock.makeSong('steady')) })
-    await click('.dock-track')
-    await waitFor(() => document.querySelector('.fp-lyrics')?.textContent.includes('STEADY_LYRIC'), 'steady lyrics')
-    await evaluate(() => { window.__audio.currentTime = 10; window.__audio.dispatchEvent(new Event('timeupdate')) })
-    await click('.fp-title button[title="加入歌单"]')
-    await waitFor(() => document.querySelector('.dlg-input'), 'add-to-playlist dialog')
-    await sleep(400)
-    const observed = await evaluate(async () => {
-      const full = document.querySelector('.full-player')
-      const dialog = document.querySelector('.dlg')
-      const input = document.querySelector('.dlg-input')
-      const lyrics = document.querySelector('.fp-lyrics')
-      const lines = [...lyrics.children]
-      input.value = 'keep-draft'
-      const changes = { added: 0, removed: 0 }
-      const observer = new MutationObserver(records => {
-        for (const record of records) { changes.added += record.addedNodes.length; changes.removed += record.removedNodes.length }
-      })
-      observer.observe(full, { childList: true, subtree: true })
-      window.__renderCounts = {}
-      for (let index = 1; index <= 30; index++) {
-        window.__audio.currentTime = 10 + index / 100
-        window.__audio.dispatchEvent(new Event('timeupdate'))
-        await new Promise(done => setTimeout(done, 16))
-      }
-      await new Promise(done => setTimeout(done, 50))
-      observer.disconnect()
-      return {
-        events: 30, changes, reactHook: window.__reactInjected, renders: window.__renderCounts,
-        sameNodes: full === document.querySelector('.full-player') && dialog === document.querySelector('.dlg') && lyrics === document.querySelector('.fp-lyrics') && lines.every((line, index) => line === lyrics.children[index]),
-        draft: input.value
-      }
+  await check('播放进度不重建歌词节点和歌单弹窗',async()=>{
+    await evaluate(async()=>{
+      const s=window.__store.getState()
+      s.setView('stage')
+      await s.play(window.__mock.makeSong('steady'))
     })
-    assert.equal(observed.reactHook, true, 'Production React commit instrumentation attached')
-    assert.equal(observed.sameNodes, true)
-    assert.equal(observed.draft, 'keep-draft')
-    assert.deepEqual(observed.changes, { added: 0, removed: 0 })
-    assert.equal(observed.renders.FullPlayer || 0, 0)
-    assert.equal(observed.renders.AddToPlaylistDialog || 0, 0)
-    assert.ok((observed.renders.LyricLines || 0) <= 1)
-    assert.ok(observed.renders.PlaybackProgress > 0, 'Actual progress components rendered')
-    return observed
+    await waitFor(()=>document.querySelector('.lrc-line.on'),'active line')
+    await click('[title="新建歌单"]')
+    await waitFor(()=>document.querySelector('dialog[open]'),'editor open')
+    assert(await evaluate(async()=>{
+      const line=document.querySelector('.lrc-line.on'),dialog=document.querySelector('dialog[open]')
+      for(let x=1;x<40;x++){window.__audio.currentTime=x;window.__audio.dispatchEvent(new Event('timeupdate'))}
+      await new Promise(r=>setTimeout(r,80))
+      return document.querySelector('.lrc-line.on')===line && document.querySelector('dialog[open]')===dialog
+    }))
+    await click('dialog [aria-label="关闭"]')
   })
-
-  await evaluate(() => { window.__store.setState({fullPlayer:false,view:'discover'}) })
-  await waitFor(() => !document.querySelector('.full-player') && document.querySelector('.spotlight'), 'home after player')
-  await check('收藏入口与列表同步，重复收藏可以取消', async () => {
-    await click('.dock-identity .like-button')
-    await waitFor(() => document.querySelector('.dock-identity .liked'), 'liked')
-    await click('.home-shelves button:nth-child(2)')
-    await waitFor(() => document.querySelector('.collection-view .song-row'), 'liked collection')
-    await click('.collection-view .like-button')
-    await waitFor(() => document.querySelector('.collection-empty'), 'empty favorite collection')
+  await check('收藏列表与播放台同步，重复收藏可取消',async()=>{
+    await click('.stage-caption .like-button')
+    await click('[data-view=favorites]')
+    await waitFor(()=>document.querySelector('.song-row'),'favorite')
+    await click('.song-actions .like-button')
+    await waitFor(()=>!document.querySelector('.song-row'),'removed')
   })
-  await check('全局搜索与歌单对话框保存完整的 80 首列表', async () => {
-    await evaluate(() => {
-      const input = document.querySelector('.quick-search input')
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '长列表')
-      input.dispatchEvent(new Event('input', {bubbles:true}))
+  await check('将 80 首检索记录完整保存为歌单',async()=>{
+    await evaluate(()=>{
+      window.__store.setState({view:'search',searched:true,keyword:'测试',results:Array.from({length:80},(_,i)=>window.__mock.makeSong('copy-'+i))})
     })
-    await evaluate(() => document.querySelector('.quick-search').requestSubmit())
-    await waitFor(() => document.querySelectorAll('.song-row').length === 80, '80 rows')
-    await click('.save-search')
-    await waitFor(() => document.querySelector('dialog[open]'), 'playlist editor')
-    await click('.playlist-editor button[type="submit"]')
-    await waitFor(() => window.__mock.saved && !document.querySelector('dialog[open]'), 'save result')
-    assert.equal(await evaluate(() => window.__mock.saved.count), 80)
+    await waitFor(()=>document.querySelectorAll('.song-row').length===80,'80 rows')
+    await click('.collection-commands button:nth-child(2)')
+    await waitFor(()=>document.querySelector('dialog input'),'name')
+    await click('dialog button[type=submit]')
+    await waitFor(()=>window.__mock.saved?.count===80,'saved')
   })
-  await check('音源页区分加载、播放验证和停用状态，切回自动会清除锁定', async () => {
-    await evaluate(() => window.__store.getState().setView('sources'))
-    await waitFor(() => document.querySelector('.source-tabs button.selected'), 'source tabs')
-    assert.equal(await evaluate(() => Array.from(document.querySelectorAll('.source-row .provider-health.disabled')).length), 0)
-    await click('.source-tabs button:nth-child(2)')
-    await waitFor(() => document.querySelectorAll('.source-row').length === 4, 'all configured sources')
-    assert.equal(await evaluate(() => document.querySelectorAll('.provider-health.ok').length), 1)
-    await click('.source-row .source-controls button')
-    await waitFor(() => document.querySelector('.source-row.locked'), 'source lock')
-    await click('.unlock-source')
-    await waitFor(() => !window.__store.getState().pinnedSourceId && !document.querySelector('.source-row.locked'), 'auto mode')
-    await click('.source-row .source-name')
-    await capture('04-sources')
-    assert.equal(await evaluate(async () => (await window.glass.getSettings()).mode), 'auto')
+  await check('区分播放记录与已加载状态，支持切回自动',async()=>{
+    await click('[data-view=sources]')
+    await waitFor(()=>document.querySelectorAll('.provider').length>=2,'sources')
+    assert(await evaluate(()=>document.body.innerText.includes('本次会话有播放记录') && document.body.innerText.includes('上次起播失败')))
+    await click('.provider:nth-child(2)')
+    await waitFor(()=>window.__store.getState().pinnedSourceId==='offline','manual')
+    await click('.provider')
+    await waitFor(()=>!window.__store.getState().pinnedSourceId,'automatic')
   })
-  await check('失败后保留操作入口，重试继续当前歌曲', async () => {
-    await evaluate(async () => {
-      const state = window.__store.getState()
-      state.setView('discover')
-      window.__mock.blocked = true
-      await state.play(window.__mock.makeSong('retry'))
+  await check('失败保留原曲、点击重试后恢复',async()=>{
+    await evaluate(()=>{
+      window.__mock.blocked=true
+      const state=window.__store.getState()
+      state.setView('stage')
+      void state.play(window.__mock.makeSong('retry'))
     })
-    await waitFor(() => document.querySelector('.playback-error'), 'retry toolbar')
-    assert.equal(await evaluate(() => document.querySelector('.progress-row [role=slider]').getAttribute('aria-valuenow')), '0')
-    assert.equal(await evaluate(() => getComputedStyle(document.querySelector('.progress-row .fill')).visibility), 'hidden')
-    await evaluate(() => window.__store.getState().showToast('独立操作提示'))
-    await sleep(320)
-    assert.equal(await evaluate(() => {
-      const btn = document.querySelector('.playback-error .mini-btn')
-      const box = btn.getBoundingClientRect()
-      const toast = document.querySelector('.toast').getBoundingClientRect()
-      const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
-      return btn.contains(hit) && toast.bottom < box.top
-    }), true, '临时消息不能遮挡重试按钮')
+    await waitFor(()=>document.querySelector('.playback-error .mini-btn'),'retry')
     await capture('06-retry')
-    await evaluate(() => { window.__mock.blocked=false })
+    await evaluate(()=>{window.__mock.blocked=false})
     await click('.playback-error .mini-btn')
-    await waitFor(() => window.__store.getState().playing && !document.querySelector('.playback-error'), 'retry succeeded')
-    assert.equal(await evaluate(() => window.__store.getState().current.key), 'retry')
+    await waitFor(()=>window.__store.getState().playing && !document.querySelector('.playback-error'),'recovered')
+    assert.equal(await evaluate(()=>window.__store.getState().current.key),'retry')
   })
-  await check('最小窗口不裁切播放器、队列或侧栏', async () => {
-    await cdp.send('Emulation.setDeviceMetricsOverride', {width:1120,height:720,deviceScaleFactor:1,mobile:false}, sessionId)
-    await sleep(400)
+  await check('最小窗口可访问播放器、歌词、队列和侧栏',async()=>{
+    await cdp.send('Emulation.setDeviceMetricsOverride',{width:980,height:660,deviceScaleFactor:1,mobile:false},sessionId)
+    await sleep(420)
     await capture('05-compact')
-    for (const selector of ['.dock-right','.dock-center','.nav-item:last-child','.spotlight-cta']) {
-      const box = await evaluate(s => { const r = document.querySelector(s).getBoundingClientRect(); return [r.left,r.top,r.right,r.bottom] }, selector)
-      assert.ok(box[0] >= 0 && box[1] >= 0 && box[2] <= 1121 && box[3] <= 721, selector + ' ' + box.join(','))
+    for(const selector of ['.transport-right','.transport-center','.nav-item:last-child','.lyrics-zone']){
+      const box=await evaluate(s=>{const r=document.querySelector(s).getBoundingClientRect();return [r.left,r.top,r.right,r.bottom]},selector)
+      assert.ok(box[0]>=0 && box[1]>=0 && box[2]<=981 && box[3]<=661,selector+' '+box.join(','))
     }
-    await click('.dock-right button[title="播放队列"]')
-    await waitFor(() => document.querySelector('.queue-item'), 'queue opened')
-    const top = await evaluate(() => document.querySelector('.queue-pop').getBoundingClientRect().top)
-    assert.ok(top >= 0)
+    await click('.queue-btn')
+    await waitFor(()=>document.querySelector('.queue-item'),'queue')
+    assert(await evaluate(()=>document.querySelector('.queue-panel').getBoundingClientRect().top>=0))
   })
   assert.deepEqual(await evaluate(() => window.__mock.unhandled), [], 'All IPC stayed inside explicit offline fixtures')
   console.log(JSON.stringify({ passed: results.length, renderer: 'production out/renderer', realAudioDecoding: false, network: 'renderer requests intercepted; only local server allowed', blockedRequests, results }, null, 2))

@@ -30,7 +30,7 @@ declare global {
   interface Window {
     overlayBridge: {
       onLyrics(cb: (data: PushedLyrics) => void): () => void
-      onPos(cb: (sec: number) => void): () => void
+      onPos(cb: (sec: number,advancing:boolean) => void): () => void
       onConfig(cb: (cfg: OverlayCfg) => void): () => void
     }
     overlayControls: {
@@ -97,6 +97,7 @@ export function OverlayApp(): JSX.Element {
   const lyricsRef = useRef<PushedLyrics | null>(null)
   const posRef = useRef(0)
   const posChangedAtRef = useRef(0)
+  const advancing=useRef(false)
   const cfgRef = useRef<OverlayCfg>({ color: '#fffeef', stroke: '#d8a523', fontSize: 42, glow: true })
   const wakeRef = useRef<() => void>(() => {})
 
@@ -107,9 +108,11 @@ export function OverlayApp(): JSX.Element {
       lyricsRef.current = data
       wakeRef.current()
     })
-    const offPos = bridge.onPos(sec => {
+    const offPos = bridge.onPos((sec,run) => {
       if (!Number.isFinite(sec)) return
-      if (posRef.current !== sec) { posRef.current = sec; posChangedAtRef.current = performance.now() }
+      posRef.current=sec
+      advancing.current=run
+      posChangedAtRef.current=performance.now()
       wakeRef.current()
     })
     const offConfig = bridge.onConfig?.(cfg => {
@@ -199,10 +202,11 @@ export function OverlayApp(): JSX.Element {
       const W = canvas.width
       const H = canvas.height
       const now = performance.now()
-      const posMs = posRef.current * 1000
+      // 用实际音频进度做锚点，短暂补间；缓冲、暂停和跳转时立即停住。
+      const posMs = posRef.current*1000 + (advancing.current ? Math.min(350,now-posChangedAtRef.current):0)
       const lines = lyricsRef.current?.lines ?? []
       const cfg = cfgRef.current
-      const paused = now - posChangedAtRef.current > 2500
+      const paused = !advancing.current || now - posChangedAtRef.current > 450
 
       // ---- 定位当前行(跳过职员表/伴奏/元数据行) ----
       const artist = lyricsRef.current?.artist ?? ''

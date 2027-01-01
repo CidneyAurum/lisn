@@ -1,8 +1,8 @@
 {
   "name": "lisn",
   "productName": "LISN",
-  "version": "0.1.12",
-  "description": "聆 LISN — 你的音乐，由此展开 · GitHub 免费音源聚合播放/下载",
+  "version": "0.2.0",
+  "description": "聆 LISN · 桌面音乐播放器与同步歌词演出",
   "main": "out/main/index.js",
   "author": "glass-music",
   "scripts": {
@@ -13,6 +13,7 @@
     "start": "electron-vite preview",
     "test": "tsx --test scripts/account.test.ts scripts/registry.test.ts scripts/mediaServer.test.ts scripts/storage.test.ts scripts/verify-audio-trace.test.mjs src/utils/playerState.test.ts",
     "test:ui": "node scripts/ui-regression.mjs",
+    "test:studio": "electron scripts/verify-studio.cjs",
     "test:audio": "powershell.exe -NoProfile -File scripts/test-audio.ps1",
     "smoke:sources": "tsx scripts/smoke-sources.ts",
     "dist": "electron-vite build && electron-builder --win --publish never",
@@ -26,7 +27,6 @@
     "electron": "^33.2.0",
     "electron-builder": "25.1.8",
     "electron-vite": "^2.3.0",
-    "framer-motion": "^11.15.0",
     "lucide-react": "^0.462.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",

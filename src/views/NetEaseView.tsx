@@ -13,7 +13,7 @@ function messageOf(error: unknown) {
 }
 const empty: NetEaseState = { connected:false }
 
-export function NetEaseView() {
+export function NetEaseView({visible=true}:{visible?:boolean}={}) {
   const [account, setAccount] = useState<NetEaseState>(empty)
   const [qr, setQr] = useState<NetEaseQR>()
   const [busy, setBusy] = useState(false)
@@ -79,6 +79,9 @@ export function NetEaseView() {
     return ()=>{active=false;clearTimeout(timer);void api.cancel(qr.id).catch(()=>{})}
   },[qr,api])
 
+  useEffect(()=>{
+    if(!visible && qr) { setQr(undefined);setNote('') }
+  },[visible,qr])
   async function connect(type:'qr'|'web') {
     const id=++epoch.current
     setBusy(true); setNote('');setQr(undefined)

@@ -45,7 +45,7 @@ function Editor({ action }: { action: PlaylistAction }): JSX.Element {
           break
         case 'delete':
           await api.plDelete(action.playlist.id)
-          state.setView('discover')
+          state.setView('library')
           state.showToast('歌单已删除，歌曲文件保留')
           break
       }

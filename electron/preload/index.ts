@@ -11,8 +11,8 @@ const overlayBridge = {
     ipcRenderer.on('overlay:lyrics', l)
     return () => ipcRenderer.removeListener('overlay:lyrics', l)
   },
-  onPos: (cb: (sec: number) => void) => {
-    const l = (_e: unknown, sec: number) => cb(sec)
+  onPos: (cb: (sec:number,advancing:boolean) => void) => {
+    const l=(_e:unknown, data:{sec:number;advancing:boolean})=>cb(data.sec,data.advancing)
     ipcRenderer.on('overlay:pos', l)
     return () => ipcRenderer.removeListener('overlay:pos', l)
   }
@@ -98,6 +98,8 @@ const api = {
   getSettings: () => ipcRenderer.invoke('settings:get'),
   patchSettings: (p: unknown) => ipcRenderer.invoke('settings:patch', p),
   pickFolder: () => ipcRenderer.invoke('dialog:pickFolder'),
+  chooseMusic: (kind:'folder'|'files')=>ipcRenderer.invoke('library:choose',kind),
+  forgetMusic: (ref:string)=>ipcRenderer.invoke('library:forget',ref),
   libraryScan: () => ipcRenderer.invoke('library:scan'),
   openPath: (p: string) => ipcRenderer.invoke('app:openPath', p),
   localStreamUrl: (p: string) => ipcRenderer.invoke('app:localStreamUrl', p),
@@ -111,7 +113,7 @@ const api = {
     ipcRenderer.on('tray:control', listener)
     return () => ipcRenderer.removeListener('tray:control', listener)
   },
-  limbusToggle: () => ipcRenderer.invoke('limbus:toggle') as Promise<boolean>,
+  limbusToggle: (temporary?:boolean)=>ipcRenderer.invoke('limbus:toggle',temporary) as Promise<boolean>,
   limbusVisible: () => ipcRenderer.invoke('limbus:visible') as Promise<boolean>,
   overlaySetConfig: (cfg: unknown) => ipcRenderer.send('limbus:setConfig', cfg),
   onLimbusConfig: (cb: (cfg: any) => void) => {
@@ -131,7 +133,7 @@ const api = {
   },
   diag: (msg: string) => ipcRenderer.send('diag:log', msg),
   overlayPushLyrics: (data: unknown) => ipcRenderer.send('overlay:lyrics', data),
-  overlayPushPos: (sec: number) => ipcRenderer.send('overlay:pos', sec),
+  overlayPushPos: (sec:number,running?:boolean)=>ipcRenderer.send('overlay:pos',sec,running),
   overlaySetPos: (pos: string) => ipcRenderer.send('limbus:setPos', pos),
   onQueue: (cb: (items: unknown[]) => void) => {
     const listener = (_e: unknown, items: unknown[]) => cb(items)

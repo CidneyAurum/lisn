@@ -57,9 +57,10 @@ function Picture({ song, className = '', eager, background, fallback, onReady, u
     return () => clearTimeout(timer)
   }, [current, good, visible, attempt, options.length])
   useEffect(() => {
-    if (!visible || !song || attempt !== options.length || extra || song.key.startsWith('local:')) return
-    const canRefresh = song.origins?.some(o => o.extra?.picId || ['wy', 'tx'].includes(o.platform))
-    if (!canRefresh || (!eager && !urls.length)) return
+    if (!visible || !song || attempt !== options.length || extra) return
+    const local=song.key.startsWith('local:')
+    const canRefresh = local || song.origins?.some(o => o.extra?.picId || ['wy', 'tx'].includes(o.platform))
+    if (!canRefresh || (!local && !eager && !urls.length)) return
     let alive = true
     window.glass.pic({ ...song, picUrl: undefined }).then(url => {
       if (!alive || !url) return

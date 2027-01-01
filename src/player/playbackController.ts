@@ -1,7 +1,8 @@
+import { NETEASE_ID, neteaseMessages } from '../../shared/netease'
 import type { Song } from '../types'
 import { implausibleDuration } from '../../shared/mediaValidation'
 import {
-  MAX_OPENS, PLAYBACK_BUDGET_MS, STABLE_SECONDS, failureLabel, routeKey,
+  MAX_OPENS, PLAYBACK_BUDGET_MS, STABLE_SECONDS, failureLabel, routeKey, failureScope,
   type FailureKind, type PlaybackStage, type Route, type StreamTicket
 } from '../../shared/playback'
 import { LatestRequest, waitForMetadata } from '../utils/playerState'
@@ -37,6 +38,7 @@ class MediaFailure extends Error {
 function classify(error: unknown, local: boolean): FailureKind {
   if (error instanceof MediaFailure) return error.kind
   const message = String(error)
+  if (/AccountError/.test(message) || Object.values(neteaseMessages).some(m=>message.includes(m))) return 'account'
   if (/manual-blocked|锁定音源|指定音源/.test(message)) return 'locked'
   if (/Timeout|超时/i.test(message)) return 'timeout'
   if (/NotAllowedError/.test(message)) return 'device'
@@ -158,7 +160,7 @@ export class PlaybackController {
     const route = this.active
     if (!route || route.local) return
     window.glass.playbackReport?.({ requestId: this.requestId, providerId: route.providerId,
-      quality: route.quality, platform: route.platform, status, kind })
+      quality: route.quality, platform: route.platform, status, kind, resourceId:route.resourceId })
   }
 
   private progress(): void {
@@ -244,7 +246,7 @@ export class PlaybackController {
         // 旧版可能在剩下不到 200ms 时才开始读媒体。为首包与解码留出时间。
         requestId: id, remainingMs: Math.max(1, left - Math.min(2300, Math.floor(left / 3))), exclude: [...this.failedRoutes],
         resources: [...this.failedFiles, ...(alternateFor?.resourceId ? [alternateFor.resourceId] : [])],
-        excludeProviders: [...this.noticeProviders, ...this.slowProviders, ...(alternateFor ? [alternateFor.providerId] : [])],
+        excludeProviders: [...this.noticeProviders, ...this.slowProviders, ...(alternateFor ? [failureScope(alternateFor)] : [])],
         standby: !!alternateFor,
         preferReliable: state.settings?.reliablePlayback !== false
       }), signal, left)
@@ -325,7 +327,7 @@ export class PlaybackController {
     this.lastFailure = kind
     this.trace('failed reason=' + kind + ' position=' + this.resumeAt.toFixed(1))
     if (item && !item.local) {
-      if (kind === 'notice') this.noticeProviders.add(item.providerId)
+      if (kind === 'notice') this.noticeProviders.add(failureScope(item))
       this.report('failed', kind)
       if ((kind === 'network' || kind === 'timeout') && !this.reconnectUsed) {
         this.reconnectUsed = true
@@ -340,16 +342,30 @@ export class PlaybackController {
     this.audio.pause()
   }
 
-  private finish(song: Song, kind: FailureKind): void {
+  releaseNetEase() {
+    const state=this.read()
+    if (this.active?.providerId!==NETEASE_ID && state.resolveInfo?.providerId!==NETEASE_ID &&
+      !state.current?.origins?.some(o=>o.providerId===NETEASE_ID)) return
+    this.pause()
+    this.active=null
+    this.loadedKey=null
+    this.reload=true
+    this.audio.removeAttribute('src')
+    this.audio.load()
+    this.write({streamUrl:null,resolveInfo:null,playing:false,loading:false,stage:'paused',error:null})
+  }
+
+  private finish(song: Song, kind: FailureKind, error?:unknown): void {
     this.wantsPlay = false
     this.reload = true
     this.markLoad()
     this.audio.pause()
-    const blocked = !isLocal(song) && !!this.read().pinnedSourceId
+    const blocked = kind !== 'account' && !isLocal(song) && !!this.read().pinnedSourceId
     const reason = this.noticeProviders.size && kind !== 'device' ? 'notice' :
       blocked ? 'locked' : isLocal(song) ? 'local' : kind
     this.write({ playing: false, loading: false, stage: 'failed', manualBlocked: blocked ? song : null,
-      playbackError: reason, error: failureLabel[reason] })
+      playbackError: reason, error: (reason==='account' &&
+        Object.values(neteaseMessages).find(m=>String(error).includes(m))) || failureLabel[reason] })
     this.trace('stopped reason=' + reason)
   }
 
@@ -368,11 +384,11 @@ export class PlaybackController {
       } catch (e) {
         if (!this.latest.isCurrent(signal)) return
         const kind = classify(e, isLocal(song))
-        this.finish(song, kind === 'source' ? this.lastFailure ?? kind : kind)
+        this.finish(song, kind === 'source' ? this.lastFailure ?? kind : kind, e)
         return
       }
       if (!this.latest.isCurrent(signal)) return
-      if (this.noticeProviders.has(item.providerId) || this.slowProviders.has(item.providerId) || this.failedFiles.has(item.resourceId ?? item.url ?? item.streamUrl)) {
+      if (this.noticeProviders.has(failureScope(item)) || this.slowProviders.has(failureScope(item)) || this.failedFiles.has(item.resourceId ?? item.url ?? item.streamUrl)) {
         this.finish(song, this.lastFailure ?? 'format')
         return
       }
@@ -389,7 +405,7 @@ export class PlaybackController {
           kind = await window.glass.streamFailure(item.streamUrl).catch(() => undefined) ?? kind
           if (!this.latest.isCurrent(signal)) return
         }
-        if (backup && (kind === 'network' || kind === 'timeout')) this.slowProviders.add(item.providerId)
+        if (backup && (kind === 'network' || kind === 'timeout')) this.slowProviders.add(failureScope(item))
         this.rejectItem(kind === 'source' ? 'format' : kind)
         // 撤销失败地址的未完成请求，避免首包超时后代理仍在重试旧曲。
         if (this.audio.removeAttribute) { this.audio.removeAttribute('src'); this.audio.load() }

@@ -4,7 +4,7 @@ import type { Song, DownloadItem, SourcesSnapshot, Settings, LibraryFile, UserPl
 import { PlaybackController, type PlayerState } from '../player/playbackController'
 import { applySongCovers, mergeSearchPage, queueIndex } from '../utils/playerState'
 
-export type View = 'discover' | 'search' | 'playlist' | 'downloads' | 'library' | 'sources' | 'settings' | 'recent' | 'favorites'
+export type View = 'netease' | 'discover' | 'search' | 'playlist' | 'downloads' | 'library' | 'sources' | 'settings' | 'recent' | 'favorites'
 
 export type PlaylistAction =
   | { kind: 'create' | 'import' }
@@ -62,6 +62,7 @@ interface AppState extends PlayerState {
   cyclePlayMode: () => void
   sleepTimerAt: number | null
   setSleepTimer: (minutes: number) => void
+  releaseNetEase: () => void
   retryPlayback: () => void
   pause: () => void
   playLocalFile: (filePath: string, name: string, artist: string) => Promise<void>
@@ -295,6 +296,7 @@ export const useStore = create<AppState>((set, get) => ({
     const s = get().settings
     if (s) { const nextSettings = { ...s, playMode: next }; set({ settings: nextSettings }); void window.glass.patchSettings({ playMode: next }) }
   },
+  releaseNetEase: () => playback.releaseNetEase(),
   retryPlayback: () => playback.retry(),
   pause: () => playback.pause(),
   /** 本地文件播放:更新 current(此前遗漏导致歌词/封面串到上一首在线歌曲) */

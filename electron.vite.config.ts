@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import react from '@vitejs/plugin-react'
@@ -5,7 +6,15 @@ import pkg from './package.json'
 
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin()],
+    plugins: [externalizeDepsPlugin(), {
+      name: 'lisn-netease',
+      generateBundle() {
+        const localRequire = createRequire(resolve(process.cwd(), 'package.json'))
+        const { code, notices } = localRequire('./tools/netease/build.cjs').buildClient()
+        this.emitFile({ type:'asset', fileName:'netease-api.cjs', source:code })
+        this.emitFile({ type:'asset', fileName:'NETEASE-NOTICE.txt', source:notices })
+      }
+    }],
     build: {
       outDir: 'out/main',
       rollupOptions: { input: { index: resolve(__dirname, 'electron/main/index.ts') } }

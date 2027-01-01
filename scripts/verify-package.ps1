@@ -5,7 +5,7 @@ $root = Split-Path $PSScriptRoot
 $version = (Get-Content -LiteralPath (Join-Path $root 'package.json') -Raw -Encoding UTF8 | ConvertFrom-Json).version
 $files = @("LISN-$version-x64.exe","LISN-$version-x64.zip","LISN-Setup-$version.exe")
 $record = Get-Content -LiteralPath (Join-Path $Folder 'SHA256SUMS.txt') -Encoding ASCII
-foreach ($name in $files) {
+foreach ($name in ($files + @("LISN-Setup-$version.exe.blockmap","latest.yml"))) {
     $item = Get-Item -LiteralPath (Join-Path $Folder $name)
     $hash = (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($record -notcontains "$hash  $name") { throw "Checksum mismatch: $name" }

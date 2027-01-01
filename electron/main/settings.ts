@@ -9,6 +9,7 @@ export interface Settings {
   intervalMs: number          // 下载节流（封 IP 防护）
   autoCheckUpdates: boolean   // 启动时自动检查音源 GitHub 更新
   playMode: 'loop' | 'one' | 'shuffle'  // 播放模式:列表循环/单曲循环/随机
+  lyricLanguage?: import('../../shared/lrc').LyricLanguage
   desktopLyrics?: boolean
   limbus?: { color: string; stroke: string; fontSize: number; glow: boolean; position: 'top' | 'center' | 'bottom' }  // 桌面歌词配置
   lyricSize?: number          // 全屏歌词字号 px(默认 16)

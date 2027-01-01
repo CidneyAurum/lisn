@@ -1,9 +1,10 @@
+import { LyricLanguage } from './LyricLanguage'
 import { OfficialTrackLinks } from './OfficialAccounts'
 import { Artwork } from './Artwork'
 import { useEffect, useState } from 'react'
 import { Play, Pause, SkipBack, SkipForward, X, Volume2, Repeat, Repeat1, Shuffle, Loader2, Plus } from 'lucide-react'
 import { useStore, getAudio } from '../stores/store'
-import { useSongLyrics } from '../hooks/useSongLyrics'
+import { useLyricsState } from '../hooks/useSongLyrics'
 import { LikeButton } from './LikeButton'
 import { PlaybackFeedback } from './PlaybackFeedback'
 import { LyricLines } from './LyricLines'
@@ -27,7 +28,7 @@ export function FullPlayer(): JSX.Element {
 
   const audio = getAudio()
   const [volume, setVolume] = useState(audio.volume)
-  const lrc = useSongLyrics(current)
+  const {lines:lrc, hasTranslation, loading:lyricsPending} = useLyricsState(current)
   const [showLimbus, setShowLimbus] = useState(false)
   const [plSong, setPlSong] = useState<import('../types').Song | null>(null)
 
@@ -102,6 +103,10 @@ export function FullPlayer(): JSX.Element {
               const state = useStore.getState()
               state.setQuality(state.quality === '128k' ? '320k' : state.quality === '320k' ? 'flac' : '128k')
             }}>切换音质</button>}
+          </div>
+          <div className="lyric-tools">
+            <LyricLanguage hasTranslation={lyricsPending ? undefined : hasTranslation} />
+            {!lyricsPending && !!lrc.length && !hasTranslation && <span>仅有原文</span>}
           </div>
           {showLimbus && lrc.length > 0 ? (
             <div className="fp-limbus">

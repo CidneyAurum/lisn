@@ -17,7 +17,7 @@ import { useEffect, useRef, useState } from 'react'
  */
 
 interface PushedLyrics {
-  lines: { timeMs: number; text: string }[]
+  lines: { timeMs: number; text: string; translation?: string }[]
   title: string
   artist: string
   loading?: boolean
@@ -210,6 +210,8 @@ export function OverlayApp(): JSX.Element {
       }
 
       // 前奏或无同步歌词时仍显示曲目信息。暂停只冻结画面，不能擦掉最后一行。
+      const rows = cur < 0 ? '0' : lines[cur].translation ? '2' : '1'
+      if (canvas.dataset.rows !== rows) canvas.dataset.rows = rows
       const mode = cur < 0 ? 'waiting' : 'line'
       if (canvas.dataset.mode !== mode) canvas.dataset.mode = mode
       if (canvas.dataset.index !== String(cur)) canvas.dataset.index = String(cur)
@@ -249,7 +251,7 @@ export function OverlayApp(): JSX.Element {
         return false
       }
       waitingKey = ''
-      const identity = JSON.stringify([style, name, cur, lines[cur].text, lines[cur].timeMs])
+      const identity = JSON.stringify([style, name, cur, lines[cur].text, lines[cur].translation, lines[cur].timeMs])
       if (signature !== identity && (cur === shownIdx || lastTrack !== name)) {
         shownIdx = -1
         fading.length = 0
@@ -281,7 +283,8 @@ export function OverlayApp(): JSX.Element {
           const yMax = zone === 'top' ? 0.40 : zone === 'center' ? 0.56 : 0.74
           anchor.x = W * 0.04 + Math.random() * Math.max(1, W * 0.92 - totalW)
           anchor.y = H * yMin + Math.random() * Math.max(1, H * (yMax - yMin) - fontPx * 2)
-          anchor.angle = Math.random() * 20 - 10
+          anchor.angle = lines[cur].translation ? 0 : Math.random() * 20 - 10
+          if (lines[cur].translation) anchor.y = Math.max(0,Math.min(anchor.y, H - fontPx * 2.65))
           const relX = (anchor.x + totalW / 2 - W / 2) / (W / 2)
           const relY = (anchor.y - H / 2) / (H / 2)
           persp = { px: 0.00005 * relX, py: 0.0003 * relY, sx: 1 + 0.03 * Math.max(0, relX) }
@@ -329,7 +332,7 @@ export function OverlayApp(): JSX.Element {
         ctx.globalAlpha = 1
         if (cur >= 0 && charShown > 0) {
           const rad = (anchor.angle * Math.PI) / 180
-          const baseline = Math.ceil(fontPx)
+          // 字符图片已经包含从顶边到基线的一段距离，这里只减去辉光留白。
           let cursor = 0
           for (let i = 0; i < charShown && i < chars.length; i++) {
             const sp = charSprites[i]
@@ -343,10 +346,28 @@ export function OverlayApp(): JSX.Element {
             const jy = shakes[i]?.y ?? 0
             ctx.drawImage(
               sp,
-              dx + jx - GLOW_PAD / fw, dy + baseline + jy - GLOW_PAD / fw,
+              dx + jx - GLOW_PAD / fw, dy + jy - GLOW_PAD / fw,
               sp.width / fw, sp.height / fw,
             )
             cursor += widths[i] ?? 0
+          }
+          const translation = lines[cur].translation
+          if (translation) {
+            const size = Math.max(16, fontPx * .7)
+            ctx.save()
+            ctx.font = fontOf(size)
+            const half = Math.min(W * .44, ctx.measureText(translation).width / 2)
+            const center = Math.min(W * .965 - half, Math.max(W * .035 + half, anchor.x + widths.reduce((a,b)=>a+b,0) / 2))
+            const y = anchor.y + Math.ceil(fontPx) + size + Math.max(9,fontPx * .48)
+            ctx.textBaseline = 'alphabetic'
+            ctx.textAlign = 'center'
+            ctx.lineJoin = 'round'
+            ctx.lineWidth = Math.max(2, size / 9)
+            ctx.strokeStyle = 'rgba(0,8,16,.86)'
+            ctx.fillStyle = cfg.color
+            ctx.strokeText(translation, center, y, W * .88)
+            ctx.fillText(translation, center, y, W * .88)
+            ctx.restore()
           }
         }
       }

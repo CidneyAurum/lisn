@@ -1,3 +1,5 @@
+import { AccountError } from './neteaseAccount'
+import { noticeResponse } from '../../shared/mediaValidation'
 import fs from 'node:fs'
 import path from 'node:path'
 import { Readable } from 'node:stream'
@@ -66,6 +68,13 @@ export class DownloadManager {
     this.emitList()
   }
 
+  cancelProvider(providerId:string) {
+    for(const item of this.queue) {
+      if(!['waiting','resolving','downloading'].includes(item.status))continue
+      if(item.sourceId===providerId || this.songs.get(item.id)?.origins.some(o=>o.providerId===providerId)) this.cancel(item.id)
+    }
+  }
+
   retry(id: string): void {
     const item = this.queue.find(i => i.id === id)
     if (item && (item.status === 'failed' || item.status === 'cancelled')) {
@@ -120,7 +129,7 @@ export class DownloadManager {
     }
     try {
       item.status = 'resolving'; this.emitList()
-      const res = await this.registry.resolveUrl(song, item.quality, { signal })
+      const res = await this.registry.resolveUrl(song, item.quality, { signal, download:true })
       signal.throwIfAborted()
       item.sourceId = res.providerId; item.platform = res.platform
       item.status = 'downloading'; item.progress = 0; this.emitList()
@@ -139,6 +148,11 @@ export class DownloadManager {
       const mime = upstream.headers.get('content-type') ?? ''
       if (/text|html|json|xml/i.test(mime)) throw new Error('响应不是音频文件')
       const total = Number(upstream.headers.get('content-length') ?? 0)
+      if (noticeResponse({providerId:res.providerId,expectedMs:song.durationMs},
+        mime.toLowerCase().split(';')[0].trim(),total,new URL(upstream.url || res.url).pathname)) {
+        await upstream.body.cancel()
+        throw new ResolveError('音源返回提醒，未保存文件')
+      }
       item.total = total
       const temp = path.join(dir, '.lisn-' + randomUUID() + '.part')
       const fd = fs.openSync(temp, 'wx')
@@ -208,7 +222,7 @@ export class DownloadManager {
     } catch (e) {
       if (!signal.aborted || signal.reason?.name !== 'AbortError') {
         item.status = 'failed'
-        item.error = e instanceof ResolveError ? e.message : '文件未能完整保存，请检查网络和目录'
+        item.error = e instanceof ResolveError || e instanceof AccountError ? e.message : '文件未能完整保存，请检查网络和目录'
       }
       this.emitList()
     } finally {

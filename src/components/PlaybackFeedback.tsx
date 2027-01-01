@@ -8,6 +8,7 @@ export function PlaybackFeedback({ full = false }: { full?: boolean }) {
   const current = useStore(s => s.current)
   const stage = useStore(s => s.stage)
   const failure = useStore(s => s.playbackError)
+  const error = useStore(s => s.error)
   const resolveInfo = useStore(s => s.resolveInfo)
   const quality = useStore(s => s.quality)
   const sources = useStore(s => s.sources)
@@ -24,8 +25,11 @@ export function PlaybackFeedback({ full = false }: { full?: boolean }) {
       if (changed && state.stage === 'failed' && state.current?.key === current.key) state.retryPlayback()
     }
     return <div className={'playback-error' + (full ? ' inline' : '')} role="alert">
-      <AlertCircle size={18} /><span>{failureLabel[failure]}</span>
+      <AlertCircle size={18} /><span>{failure === 'account' && error || failureLabel[failure]}</span>
       <div>
+        {failure === 'account' && <button className="mini-btn primary" onClick={() => {
+          useStore.setState({fullPlayer:false,view:'netease',queueOpen:false})
+        }}>我的网易云</button>}
         {blocked && <button className="mini-btn primary" onClick={() => void automatic()}>切回自动</button>}
         <button className="mini-btn" onClick={() => useStore.getState().retryPlayback()}><RefreshCw size={13} />重试</button>
         <button className="mini-btn" onClick={revealSources}><Radio size={14} />{local ? '查看本地音乐' : '更换音源'}</button>
@@ -41,9 +45,11 @@ export function PlaybackFeedback({ full = false }: { full?: boolean }) {
   }
   if (failure && stage === 'paused') return <span className="playback-status">{failureLabel[failure]}</span>
   const source = sources?.providers.find(p => p.id === resolveInfo?.providerId)?.name ?? resolveInfo?.providerId
+  const platformName = resolveInfo?.providerId === 'lx:pack-xinglan'
+    ? ({kw:'酷我',wy:'网易云',tx:'QQ',kg:'酷狗'} as Record<string,string>)[resolveInfo.platform] : undefined
   const selected = resolveInfo?.quality.toUpperCase()
   const label = local ? '本地 · ' + (current.key.toLowerCase().endsWith('.flac') ? 'FLAC' : 'MP3')
-    : selected ? (source + ' · ' + selected + (selected !== quality.toUpperCase() ? '  (首选 ' + quality.toUpperCase() + ')' : '')) : '点击继续播放'
+    : selected ? ([source,platformName].filter(Boolean).join(' / ') + ' · ' + selected + (selected !== quality.toUpperCase() ? '  (首选 ' + quality.toUpperCase() + ')' : '')) : '点击继续播放'
   return <span className="playback-status" title={label}>
     {stage === 'playing' && <AudioLines size={12} />}<span>{label}</span>
   </span>

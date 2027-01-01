@@ -23,6 +23,9 @@ for(const row of lx){
 let simulate=false
 const tone=fs.readFileSync(path.join(__dirname,'../../qa-local/tones/LISN - Tone 40.flac'))
 const mockAudio='http://127.0.0.1:19876/generated-tone.mp3'
+const shortTone=fs.readFileSync(path.join(__dirname,'../../qa-local/tones/LISN - Tone 6.mp3'))
+const shortUrl='http://127.0.0.1:19876/qa-small.mp3'
+let profile
 const actualFetch=globalThis.fetch
 app.setPath('userData',root)
 app.setPath('sessionData',root)
@@ -62,7 +65,39 @@ globalThis.fetch=async(addr,opts)=>{
       return new Response(tone.subarray(offset),{status:206,headers:{'Content-Type':'audio/flac','Accept-Ranges':'bytes',
         'Content-Length':String(tone.length-offset),'Content-Range':'bytes '+offset+'-'+(tone.length-1)+'/'+tone.length}})
     }
-    const reply={code:200,status:200,success:true,url:mockAudio,data:{url:mockAudio,name:'LISN-QA',artist:'LISN',title:'LISN-QA',singer:'LISN'},title:'LISN-QA',singer:'LISN'}
+    if(String(addr)===shortUrl) {
+      profile.notice++
+      return new Response(shortTone,{status:200,headers:{'Content-Type':'audio/mpeg','Content-Length':String(shortTone.length)}})
+    }
+    let location=mockAudio
+    if(url.hostname==='search.kuwo.cn') {
+      const abslist=[]
+      if(profile) {
+        profile.queries++
+        assert(!url.href.includes('MUSIC_'))
+        const result={MUSICRID:'MUSIC_'+profile.rid,SONGNAME:profile.title,ARTIST:'LISN',DURATION:40,ALBUM:'test'}
+        abslist.push({...result,ARTIST:'Different'}, {...result,DURATION:135}, {...result,SONGNAME:profile.title+' (Live)'})
+        if(!['mismatch','paired'].includes(profile.kind))abslist.push(result)
+      }
+      return Response.json({abslist})
+    }
+    if(profile) {
+      if (profile.kind==='paired' && url.origin==='https://music.163.com' && url.pathname==='/api/cloudsearch/pc') {
+        return Response.json({code:200,result:{songCount:1,songs:[{
+          id:Number(profile.rid),name:profile.title,ar:[{name:'LISN'}],al:{name:'test'},dt:40000
+        }]}})
+      }
+      let message=String(addr)+' '+String(opts.body||'')
+      try{message=decodeURIComponent(message)}catch{}
+      const kw=message.includes(profile.rid)
+      if(kw)profile.matched++
+      else if(profile.kind==='notice')location=shortUrl
+      else if(profile.kind==='lag'){
+        await wait(4000,null,{signal:opts.signal})
+        return Response.json({code:503})
+      } else return Response.json({code:404})
+    }
+    const reply={code:200,status:200,success:true,url:location,data:{url:location,name:'LISN-QA',artist:'LISN',title:'LISN-QA',singer:'LISN'},title:'LISN-QA',singer:'LISN'}
     return new Response(JSON.stringify(reply),{status:200,headers:{'content-type':'application/json'}})
   }
   return deny()
@@ -146,7 +181,8 @@ async function inspect(w){
   await capture('extensions-loaded')
   evidence.localTests=[]
   const fixtures = [
-    {providerId:'legacy',platform:'kw',songId:'99990001234'},
+    {providerId:'legacy',platform:'kw',songId:'MUSIC_99990001234'},
+    {providerId:'legacy',platform:'kg',songId:'B1'.repeat(16),hash:'CD'.repeat(16),extra:{mfItem:{SQFileHash:'AB'.repeat(16)}}},
     {providerId:'mf:sub-wy',platform:'wy',songId:'netease_99990001234',extra:{mfItem:{id:'netease_99990001234',_src:{netease:{id:'99990001234'}}}}},
     {providerId:'mf:sub-tx',platform:'tx',songId:'qq_000qAtEst1234U',extra:{mfItem:{id:'qq_000qAtEst1234U',_src:{qq:{mid:'000qAtEst1234U'}}}}}
   ]
@@ -167,4 +203,30 @@ async function inspect(w){
   assert.equal(evidence.lx.filter(e=>e.loaded).length,lx.length)
   assert.equal(evidence.optional.filter(e=>e.loaded).length,cfg.plugins.filter(p=>p.id.startsWith('extra-')).length)
   assert.equal(evidence.localTests.filter(e=>e.passed).length,lx.length*fixtures.length)
+  evidence.matchTests=[]
+  await run('window.plays=[]; __audio.addEventListener("playing",()=>plays.push(__audio.duration)); true')
+  for(const [i,kind] of ['no-result','lag','notice','mismatch','cancel','paired'].entries()){
+    const tx=i%2===0 || kind==="paired"
+    const rid=String(830014100+i)
+    const title='LISN-QA '+i
+    const id=String(9242000001+i)
+    const origin=tx?{providerId:'legacy',platform:'tx',songId:'92200000'+i,extra:{mfItem:{songmid:'001DemoQA1234'+i}}}:
+      {providerId:'mf:sub-wy',platform:'wy',songId:'netease_'+id,extra:{mfItem:{_src:{netease:{id}}}}}
+    profile={kind,title,rid,queries:0,notice:0,matched:0}
+    const item={key:'signal-'+i,name:title,artist:'LISN',album:'test',durationMs:40000,origins:[origin]}
+    await run('plays.length=0;void S().play('+JSON.stringify(item)+');true')
+    if(kind==='cancel'){
+      await wait(45)
+      await run('S().pause();true')
+      await wait(1500)
+    }else await until('S().stage==="failed" || (S().playing && __audio.currentTime>1.2)',17000)
+    const state=await run('({stage:S().stage,platform:S().resolveInfo?.platform,cross:S().resolveInfo?.crossPlatform,played:plays.slice(),sameSong:S().current.key==="'+item.key+'",decoded:__audio.webkitAudioDecodedByteCount>0})')
+    const passed=state.sameSong && (kind==='cancel'?state.stage==='paused'&&!state.played.length:
+      kind==='mismatch'?state.stage==='failed'&&!state.played.length&&!profile.matched:
+      state.stage==='playing'&&state.platform===(kind==='paired'?'wy':'kw')&&state.cross===true && state.decoded && profile.matched>0 &&
+      state.played.length>0 && state.played.every(s=>s>39&&s<41) && (kind!=='notice'||profile.notice>0))
+    evidence.matchTests.push({kind,...state,gotNotice:profile.notice>0,queries:profile.queries,passed})
+    await run('S().pause();true')
+  }
+  assert(evidence.matchTests.every(x=>x.passed))
 }

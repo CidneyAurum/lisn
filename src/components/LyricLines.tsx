@@ -4,7 +4,8 @@ import { currentIndex, type LrcLine } from '../utils/lrc'
 
 const LyricRow = memo(function LyricRow({ line, active }: { line: LrcLine; active: boolean }) {
   return <div className={'lrc-line' + (active ? ' on' : '')}
-    onClick={() => { getAudio().currentTime = line.timeMs / 1000 }}>{line.text || '···'}</div>
+    onClick={() => { getAudio().currentTime = line.timeMs / 1000 }}><span>{line.text || '···'}</span>
+    {line.translation && <span className="lrc-translation">{line.translation}</span>}</div>
 })
 
 /** Audio progress only changes React state when the highlighted lyric line changes. */

@@ -10,7 +10,7 @@ import musicCatalog from '../../shared/musicfree-subscription.json'
 
 type Source = {
   id: string; name: string; enabled: boolean
-  family: 'LX' | 'MusicFree' | 'HTTP' | 'GD'
+  family: 'LX' | 'MusicFree' | 'HTTP' | 'GD' | '账号'
   version?: string; canRollback?: boolean; loadFailed?: boolean; date?: string; repo?: string
   provider?: ProviderSnapshot
 }
@@ -23,7 +23,7 @@ function sourceRows(s: SourcesSnapshot): Source[] {
   const map = new Map(rows.map(row => [row.id, row]))
   // 注册表只包含可用实例，单独合并配置才能重新开启被关闭的脚本。
   const loaded = s.providers.map(p => ({
-    ...(map.get(p.id) ?? { id: p.id, name: p.name, enabled: true, family: 'GD' as const }), provider: p
+    ...(map.get(p.id) ?? { id: p.id, name: p.name, enabled: true, family: p.kind==='account' ? '账号' as const : 'GD' as const }), provider: p
   }))
   return [...loaded, ...rows.filter(row => !loaded.some(p => p.id === row.id))]
 }
@@ -152,7 +152,7 @@ export function SourceCenterView(): JSX.Element {
     {lxReady < packs.length && <div className="selection-mode lx-bundle">
       <span className="shelf-icon"><Radio size={18}/></span>
       <div><strong>在线播放 · {lxCatalog.map(e=>e.name).join('、')}</strong>
-        <p>启用时从 GitHub 下载并校验第三方脚本。只播放你有权收听的内容。</p></div>
+        <p>按同曲的平台记录选择线路，检索时补充酷我元数据。只播放你有权收听的内容。</p></div>
       <button className="mini-btn primary" disabled={!!busy||lxReady===packs.length} onClick={()=>void work('lx-pack',()=>installGroup('lx'))}>
         {busy==='lx-pack'?'正在校验…':'启用星澜'}</button>
     </div>}
@@ -184,7 +184,7 @@ export function SourceCenterView(): JSX.Element {
               <Pin size={13} />{pinned === row.id ? '解锁' : stage === 'failed' ? '锁定并重试' : '锁定'}
             </button>}
             {!p && row.loadFailed && <button className="mini-btn" disabled={!!busy} onClick={() => void work(row.id, () => toggle(row))}>重载</button>}
-            {row.family !== 'GD' ? <button role="switch" aria-checked={row.enabled} aria-label={'启用' + row.name} disabled={!!busy || retired.has(row.id)}
+            {row.family !== 'GD' && row.family !== '账号' ? <button role="switch" aria-checked={row.enabled} aria-label={'启用' + row.name} disabled={!!busy || retired.has(row.id)}
               className={'switch' + (row.enabled ? ' on' : '')} onClick={() => void work(row.id, () => toggle({ ...row, loadFailed: false }))} />
               : <span className="built-in">内置</span>}
             <button title="音源详情" className="icon-btn" aria-expanded={open} onClick={() => setExpanded(open ? null : row.id)}>

@@ -37,7 +37,7 @@ function parseScriptMeta(code: string): { name?: string; version?: string } {
 }
 
 /** lx musicInfo 字段约定（实测 render_api.js: songId = musicInfo.hash ?? musicInfo.songmid） */
-export function buildMusicInfo(origin: SongOrigin, song?: Song): any {
+export function buildMusicInfo(origin: SongOrigin, song?: Song, quality = '128k'): any {
   const raw = origin.extra?.mfItem as Record<string, unknown> | undefined
   const field = (name: string) => {
     const value = raw?.[name]
@@ -45,15 +45,31 @@ export function buildMusicInfo(origin: SongOrigin, song?: Song): any {
   }
   const mid = platformId(origin)
   const mi: any = { songmid: mid, source: origin.platform }
-  if (origin.platform === 'kg') mi.hash = origin.hash ?? field('hash') ?? origin.songId
   if (origin.platform === 'mg') mi.copyrightId = origin.copyrightId ?? field('copyrightId') ?? origin.songId
+  if (origin.platform === 'kg') {
+    const native = (raw?._src as any)?.kugou
+    const hashName = quality === 'flac' ? 'SQFileHash' : quality === '320k' ? 'HQFileHash' : 'FileHash'
+    const value = field(hashName) ?? native?.[hashName] ?? (raw?._types as any)?.[quality]?.hash
+    mi.hash = typeof value === 'string' && /^[a-f0-9]{32}$/i.test(value) ? value :
+      origin.hash ?? field('hash') ?? field('FileHash') ?? origin.songId
+    mi.songmid = field('Audioid') ?? field('audioId') ?? mid
+    mi.albumAudioId = field('MixSongID') ?? field('albumAudioId')
+  }
   if (song) {
-    const numeric = field('id')
+    const numeric = field('songId') ?? field('songid') ?? field('id')
+    const seconds = Math.max(0, Math.floor((song.durationMs ?? 0) / 1000))
+    if (seconds) {
+      mi._interval = seconds
+      mi.interval = String(Math.floor(seconds / 60)).padStart(2,'0') + ':' + String(seconds % 60).padStart(2,'0')
+    }
+    mi.albumId = field('albumId') ?? field('albumid') ?? origin.extra?.albumId
+    mi.albumMid = field('albumMid') ?? field('albummid')
+    mi.type = quality
     const id = origin.platform === 'wy' ? mid
       : origin.platform === 'tx' && !/^\d+$/.test(numeric ?? '') ? mid : numeric ?? origin.songId
     Object.assign(mi, { name: song.name, singer: song.artist, albumName: song.album ?? '', album: song.album ?? '',
       mid, id, songId: id, durationMs: song.durationMs })
-    if (origin.platform === 'kw') mi.rid = mid
+    if (origin.platform === 'kw') { mi.rid = mid; mi.id = mid; mi.songId = mid }
     if (origin.platform === 'tx') {
       const songid = /^\d+$/.test(id) ? id : undefined
       mi.meta = { mid, songid, qq: { mid, songid } }
@@ -175,7 +191,7 @@ export class LxSourceManager {
         if (!h) throw new Error('音源未加载: ' + entry.id)
         const t0 = Date.now()
         try {
-          const url = await withTimeout(h.resolveMusicUrl(origin.platform, quality, buildMusicInfo(origin, song)), 15000)
+          const url = await withTimeout(h.resolveMusicUrl(origin.platform, quality, buildMusicInfo(origin, song, quality)), 15000)
           markOk(provider, Date.now() - t0)
           return url
         } catch (e) { markFail(provider, e); throw e }

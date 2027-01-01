@@ -1,3 +1,4 @@
+import { LyricLanguage } from '../components/LyricLanguage'
 import { useLimbusVisible } from '../hooks/useLimbusVisible'
 import { useEffect, useState } from 'react'
 import { FolderOpen } from 'lucide-react'
@@ -39,8 +40,15 @@ export function SettingsView(): JSX.Element {
       <div className="song-list">
         <div className="setting-row">
           <div>
-            <div className="setting-label">桌面歌词(Limbus 演出悬浮窗)</div>
-            <div className="setting-desc">播放时悬浮在所有应用上层;配色/字号实时生效</div>
+            <div className="setting-label">歌词语言</div>
+            <div className="setting-desc">同步应用到歌词列表、全屏演出及桌面歌词。缺少译文时保留原文。</div>
+            <div className="lyric-tools"><LyricLanguage /></div>
+          </div>
+        </div>
+        <div className="setting-row">
+          <div>
+            <div className="setting-label">桌面歌词 · Limbus 演出</div>
+            <div className="setting-desc">播放时悬浮在应用上层，颜色与字号实时生效</div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginTop: 10, flexWrap: 'wrap' }}>
               <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                 <span style={{ fontSize: 12, color: 'var(--text-2)' }}>歌词色</span>

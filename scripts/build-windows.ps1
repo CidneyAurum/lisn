@@ -54,9 +54,10 @@ try {
             "--config.electronDist=$stage","--config.directories.output=$Output")
         & node @argsList
         if ($LASTEXITCODE -ne 0) { throw 'Package build failed' }
-        $checksums = foreach ($filename in @("LISN-$version-x64.exe","LISN-$version-x64.zip","LISN-Setup-$version.exe")) {
+        $packages = @("LISN-$version-x64.exe","LISN-$version-x64.zip","LISN-Setup-$version.exe")
+        $checksums = foreach ($filename in ($packages + @("LISN-Setup-$version.exe.blockmap","latest.yml"))) {
             $f = Get-Item -LiteralPath (Join-Path $Output $filename)
-            if ($f.Length -lt 1000000) { throw "Empty package: $filename" }
+            if ($f.Length -le 0 -or ($filename -in $packages -and $f.Length -lt 1000000)) { throw "Empty package: $filename" }
             (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant() + "  " + $filename
         }
         $checksums | Set-Content -LiteralPath (Join-Path $Output 'SHA256SUMS.txt') -Encoding ASCII

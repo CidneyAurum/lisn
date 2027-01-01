@@ -1,3 +1,4 @@
+import { lyricText } from '../../../../shared/lrc'
 import { networkSignal } from '../playbackResolver'
 import { ScriptLifetime } from '../scriptSlots'
 import vm from 'node:vm'
@@ -224,16 +225,7 @@ export class MusicFreeHost {
     if (!this.plugin?.getLyric) return undefined
     try {
       const r = await withTimeout(Promise.resolve(this.plugin.getLyric(musicItem)), 10000)
-      const data: unknown = r
-      if (typeof data === 'string') return data
-      if (data && typeof data === 'object') {
-        const result = data as Record<string, unknown>
-        for (const key of ['rawLrc', 'lrc', 'lyric', 'translation']) {
-          const text = result[key]
-          if (typeof text === 'string' && text.trim()) return text
-        }
-      }
-      return undefined
+      return lyricText(r)
     } catch { return undefined }
   }
 }

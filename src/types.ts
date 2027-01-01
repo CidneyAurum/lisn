@@ -36,7 +36,7 @@ export interface SourceHealth {
 export interface ProviderSnapshot {
   id: string
   name: string
-  kind: 'gd' | 'lx-script' | 'musicfree-plugin' | 'http-api' | 'custom'
+  kind: 'gd' | 'lx-script' | 'musicfree-plugin' | 'http-api' | 'custom' | 'account'
   caps: { platforms: string[]; qualities: string[]; supportsSearch: boolean; metadataOnly?: boolean }
   health: SourceHealth
 }
@@ -99,6 +99,7 @@ export interface Settings {
   intervalMs: number
   autoCheckUpdates: boolean
   playMode: 'loop' | 'one' | 'shuffle'
+  lyricLanguage?: import('../shared/lrc').LyricLanguage
   desktopLyrics?: boolean
   limbus?: { color: string; stroke: string; fontSize: number; glow: boolean; position: 'top' | 'center' | 'bottom' }
 }
@@ -141,6 +142,7 @@ export interface UserPlaylist {
 }
 
 export interface GlassApi {
+  netease: import('../shared/netease').NetEaseApi
   openOfficial(target: import('../shared/official').OfficialTarget): Promise<void>
   onOfficialAudio(cb: () => void): () => void
   devFixture?: boolean
@@ -195,7 +197,7 @@ export interface GlassApi {
   maximize(): void
   close(): void
   onQueue(cb: (items: DownloadItem[]) => void): () => void
-  overlayPushLyrics(data: { loading?: boolean; lines: { timeMs: number; text: string }[]; title: string; artist: string }): void
+  overlayPushLyrics(data: { loading?: boolean; lines: { timeMs: number; text: string; translation?: string }[]; title: string; artist: string }): void
   overlayPushPos(sec: number): void
   overlaySetPos(pos: string): void
   onLimbusState(cb: (visible: boolean) => void): () => void

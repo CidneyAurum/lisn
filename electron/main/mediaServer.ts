@@ -90,7 +90,7 @@ function refererFor(url: string): string | undefined {
 
 export class MediaServer {
   private server: http.Server | null = null
-  private clients = new Set<AbortController>()
+  private clients = new Map<AbortController,MediaTicket>()
   private readonly options: Required<MediaServerOptions>
   port = 0
   private tickets = new Map<string, MediaTicket>()
@@ -134,6 +134,11 @@ export class MediaServer {
   }
 
   localUrlFor(filePath: string): string { return this.issue(filePath, true) }
+
+  revokeProvider(providerId:string) {
+    for (const [key,ticket] of this.tickets) if(ticket.providerId===providerId)this.tickets.delete(key)
+    for (const [client,ticket] of this.clients) if(ticket.providerId===providerId)client.abort()
+  }
 
   failureFor(streamUrl: string): MediaTicket['failure'] {
     const prefix = 'http://127.0.0.1:' + this.port + '/media/'
@@ -191,7 +196,7 @@ export class MediaServer {
     if (clientRange && !requestedRange) { res.writeHead(416); res.end(); return }
     const client = new AbortController()
     const onClose = () => client.abort(new Error('client disconnected'))
-    this.clients.add(client)
+    this.clients.set(client,ticket)
     req.once('aborted', onClose)
     res.once('close', onClose)
     const url = ticket.target
@@ -350,7 +355,7 @@ export class MediaServer {
 
   stop(): void {
     this.tickets.clear()
-    for (const client of this.clients) client.abort(new Error('media server stopped'))
+    for (const client of this.clients.keys()) client.abort(new Error('media server stopped'))
     this.server?.close()
     this.server?.closeAllConnections()
     this.server = null

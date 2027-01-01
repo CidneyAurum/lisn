@@ -39,8 +39,9 @@ export function OfficialAccounts() {
   const current = useStore(s => s.current)
   return <div className="official-accounts">
     <div className="official-intro"><ShieldCheck size={20}/>
-      <div><strong>官方账号</strong><p>使用官网窗口登录和播放。账号仅在对应网站使用，插件无法读取。</p></div>
+      <div><strong>官方账号</strong><p>在「我的网易云」扫码，或确认连接内置官网会话。QQ 仅在官网播放。</p></div>
     </div>
+    <button className="mini-btn primary" onClick={()=>useStore.getState().setView('netease')}>我的网易云</button>
     <div className="official-actions">
       <OfficialButton target={{site:'wy'}}/><OfficialButton target={{site:'tx'}}/>
     </div>

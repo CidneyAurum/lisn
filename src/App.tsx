@@ -1,3 +1,4 @@
+import { NetEaseView } from './views/NetEaseView'
 import { useEffect } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { useStore } from './stores/store'
@@ -47,10 +48,15 @@ export function App(): JSX.Element {
       const st = useStore.getState()
       if (st.playing || st.loading) st.pause()
     })
-    const offSources = window.glass.onSourcesChanged(snap => useStore.setState({ sources: snap }))
+    const offSources = window.glass.onSourcesChanged(snap => useStore.setState({
+      sources: snap, pinnedSourceId: snap.mode === 'manual' ? snap.pinnedProviderId ?? null : null
+    }))
     const offPl = window.glass.onPlaylistsChanged(list => useStore.setState({ playlists: list }))
     void useStore.getState().refreshPlaylists()
-    return () => { offQueue(); offTray(); offSources(); offPl(); offOfficial() }
+    const offAccount = window.glass.netease?.onChange?.(s=>{
+      if (!s.connected) useStore.getState().releaseNetEase()
+    })
+    return () => { offQueue(); offTray(); offSources(); offPl(); offOfficial(); offAccount?.() }
   }, [refreshSources, refreshSettings, refreshDownloads])
 
   // 系统媒体会话(SMTC):媒体键 + 系统媒体浮层
@@ -169,6 +175,7 @@ export function App(): JSX.Element {
                   {view === 'playlist' && <PlaylistView />}
                   {view === 'search' && <SearchView />}
                   {view === 'downloads' && <DownloadsView />}
+                  {view === 'netease' && <NetEaseView />}
                   {view === 'library' && <LibraryView />}
                   {(view === 'recent' || view === 'favorites') && <CollectionView kind={view} />}
                   {view === 'sources' && <SourceCenterView />}

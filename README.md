@@ -8,13 +8,15 @@
 
 > 主题:初音未来(vocaloid)配色与背景插画 · 背景画作为「千年」曲绘(asahi_kuroi),经夜色化与透明化处理,依 [piapro character license](https://piapro.jp/copyright/chara_license) 用于非商用,来源:[yande.re](https://yande.re/post/show/392630)
 
-## v0.1.11
+## v0.1.12
 
-[下载 Windows 便携版、安装版或 ZIP](https://github.com/CidneyAurum/lisn/releases/tag/v0.1.11) · [核对 SHA-256](https://github.com/CidneyAurum/lisn/releases/download/v0.1.11/SHA256SUMS.txt)
+[下载 Windows 便携版、安装版或 ZIP](https://github.com/CidneyAurum/lisn/releases/tag/v0.1.12) · [核对 SHA-256](https://github.com/CidneyAurum/lisn/releases/download/v0.1.12/SHA256SUMS.txt)
 
-首次使用请进入**音源中心**，按需启用星澜播放和网易云、QQ 检索插件。第三方脚本仅在启用时下载，固定版本并校验 SHA-256。
+**我的网易云**支持扫码连接，或确认连接 LISN 内置官网窗口中已经登录的账号。可浏览歌单、搜索、点播和按账号权限下载。播放与下载分开核验，试听和权限不足会给出提示。QQ 音乐的账号仍限官网窗口使用。
 
-- 搜索结果中的网易云、QQ 标签可在独立窗口打开官方歌曲页。也可在音源中心登录对应官网，实际播放权限由官网决定。第三方脚本无法读取官网登录凭据。
+- **歌词语言**在设置和全屏歌词页选择中文、原文或双语，桌面歌词与演出同步切换。没有译文时保留原文。
+- **星澜**按平台分别处理超时、错误地址与提示音。音源中心可按需启用星澜和网易云、QQ 检索插件。旧歌单只补入唯一同版记录，保留原条目和关闭状态。
+- 自带的网易云连接使用[独立维护的接口工具](https://github.com/CidneyAurum/NeteaseCloudMusicApi-Restored)，未使用平台官方 SDK。仅限本人已获授权的曲目，账号登录不能保证全曲库可用。
 - 播放条、全屏和歌单支持同曲封面回退。点击播放器上的字幕按钮显示桌面歌词，重启保留开关，暂停保留当前行。
 - 精简内置清单，移除咪咕和未验证的播放候选。旧歌单保留，失效锁定恢复自动选择。
 
@@ -47,7 +49,8 @@
 ## 开发
 
 ```bash
-pnpm install
+pnpm install --frozen-lockfile
+pnpm run prepare:netease  # 首次安装，校验并准备网易云工具
 pnpm dev        # 开发模式
 pnpm build      # 构建渲染/主进程
 pnpm dist       # 仅生成本地安装版、便携版和压缩包

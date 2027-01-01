@@ -1,15 +1,16 @@
 import { useStore } from '../stores/store'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Song } from '../types'
-import { parseLrc, type LrcLine } from '../utils/lrc'
+import { parseSynced, displayLyrics, lyricMode, type LrcLine } from '../utils/lrc'
 
 const EMPTY: LrcLine[] = []
 
 /** Cover updates do not reload lyrics; old song responses never replace the new song. */
-export function useLyricsState(song: Song | null): { lines: LrcLine[]; loading: boolean } {
+export function useLyricsState(song: Song | null): { lines: LrcLine[]; loading: boolean; hasTranslation: boolean } {
   const songRef = useRef(song)
   songRef.current = song
   const key = song?.key
+  const mode = useStore(s => lyricMode(s.settings?.lyricLanguage))
   const providers = useStore(s => s.sources?.providers
     .filter(p => p.caps.metadataOnly)
     .map(p => p.id).sort().join(',') ?? '')
@@ -30,7 +31,7 @@ export function useLyricsState(song: Song | null): { lines: LrcLine[]; loading: 
       let lines = EMPTY
       try {
         const raw = await window.glass.lyric(current)
-        if (raw) lines = parseLrc(raw)
+        if (raw) lines = parseSynced(raw)
       } catch { /* Sources can finish loading after the player opens. */ }
       if (!alive) return
       setResult({ key, lines, loading: false })
@@ -40,7 +41,13 @@ export function useLyricsState(song: Song | null): { lines: LrcLine[]; loading: 
     return () => { alive = false; clearTimeout(retry) }
   }, [key, remoteProviders, audioKey])
 
-  return result.key === key ? result : { lines: EMPTY, loading: !!key }
+  const ready = result.key === key
+  const base = ready ? result.lines : EMPTY
+  return useMemo(() => ({
+    lines: displayLyrics(base, mode),
+    hasTranslation: base.some(row => !!row.translation),
+    loading: ready ? result.loading : !!key
+  }), [base, mode, ready, key, result.loading])
 }
 
 export function useSongLyrics(song: Song | null): LrcLine[] {

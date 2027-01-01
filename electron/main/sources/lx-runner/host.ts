@@ -1,5 +1,5 @@
 import vm from 'node:vm'
-import { networkSignal } from '../playbackResolver'
+import { beginSourceRequest, networkSignal } from '../playbackResolver'
 import { ScriptLifetime } from '../scriptSlots'
 import crypto from 'node:crypto'
 import zlib from 'node:zlib'
@@ -85,7 +85,8 @@ export class LxScriptHost {
 
     const lxRequest = (url: string, options: LxRequestOptions, callback: LxRequestCallback): (() => void) => {
       const ac = new AbortController()
-      const timer = setTimeout(() => ac.abort(new Error('request timeout')), options?.timeout ?? 15000)
+      const request = beginSourceRequest(options?.timeout ?? 15000)
+      const timer = setTimeout(() => ac.abort(new Error('request timeout')), request.limit)
       const headers: Record<string, string> = { 'User-Agent': UA, ...(options?.headers ?? {}) }
       let body: any = options?.body
       if (body && typeof body === 'object' && !Buffer.isBuffer(body)) {
@@ -106,6 +107,7 @@ export class LxScriptHost {
       })
         .then(async (res) => {
           const text = await res.text()
+          request.report(res.status)
           clearTimeout(timer)
           const hdrs: Record<string, string> = {}
           res.headers.forEach((v, k) => { hdrs[k] = v })
@@ -113,6 +115,7 @@ export class LxScriptHost {
         })
         .catch((err) => {
           clearTimeout(timer)
+          request.report(ac.signal.aborted ? 408 : 0)
           callback(err instanceof Error ? err : new Error(String(err)))
         })
       return () => ac.abort(new Error('cancelled'))

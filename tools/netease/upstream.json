@@ -1,0 +1,25 @@
+{
+  "repo": "CidneyAurum/NeteaseCloudMusicApi-Restored",
+  "revision": "0c5914602b9b921b52f30e0ff88dc7a318654eae",
+  "files": {
+    "LICENSE": "e463bb821c363e6182f16ec1bf24405af3315b4adc72fc1402232fa98b9a0b12",
+    "NOTICE.md": "2cea52473cfb7d46c7cbf95de9a1e7337ad86ec004e3bface5bef5ee7c836f1e",
+    "util/crypto.js": "f5d1e160b836fc93669734cc257141c3beeb855464fbf53b471e3cb07e90e488",
+    "util/config.json": "43c80d82cb681aeb51257e0d98a1d36e20c061b4ccf13b8f06e72b86563c2ccf",
+    "util/index.js": "ea11520f43fd95f31bfd89ce517dea9dd87550353c2caf9c7f961899e4c9d03d",
+    "util/option.js": "7cbe907da0594ee3a63cc7a02d6461ab2eaa1e317fa0f5e792b283d72f772da7",
+    "util/request.js": "e3d1bbd3102fcf4b84a48fcfc4d12a1dc09246e8483dfeb278e3052408b483e8",
+    "module/cloudsearch.js": "2c831a3a86413c2747b92970041387fcdb934aba5aabf9a6c2f91816ade80657",
+    "module/login_qr_key.js": "7065aecd94a73a73231e154b6d4086b93866d580a17bd0cddd009d9679f863aa",
+    "module/login_qr_create.js": "a3c3758e782617e9f3d8538f95c95d4bb1146ddc7636217d2a255b885eb5d5b4",
+    "module/login_qr_check.js": "0b6ced28e872d61882955010b8ca17d0037d8df352d757ced60980893002d1e0",
+    "module/login_status.js": "9f69e7bc09e8f7db393b16741b724b72ca8dc6d480e9e76b93e4250f59eb65ff",
+    "module/login_refresh.js": "749d9c08ed2d2961435a79c5adfd29cb6d64f9f9f09b160a4ac54b22cf597d05",
+    "module/logout.js": "1a7ed147663b99427afdb6f93ea6e2f2a9fd66aba01f4fad071e05ad911fda70",
+    "module/user_playlist.js": "8f67866eb8ac7306f326511bda66e8b18583d74396ffba2d16ebf52f6166bbb3",
+    "module/playlist_track_all.js": "787aecddc2d29e7a0523974ad78e470b6e647b7d0687697d6cdba0565aca2dfe",
+    "module/song_url_v1.js": "54a3d8cb82297e3a8a3361e70c430c5b9c3b278b641535786fb74a173fe25334",
+    "module/song_download_url_v1.js": "df90f15ae9449110868aec536cdfd3fd030ac514a261fab3e76f921e8f594795",
+    "module/lyric.js": "f81c151ac74abce8fc1dd9e520d820fa993f59487b46255840c3fb80c474ee91"
+  }
+}

@@ -55,6 +55,7 @@ export function LimbusPerformance({ lines, getPositionSec, onSeek }: Props) {
     // 演出状态
     const fading: FadingLine[] = []
     let lastLineIdx = -1
+    let renderedLines: LrcLine[] | null = null
     let shakeSeed: number[] = []
 
     const setFont = (px: number) => {
@@ -64,6 +65,11 @@ export function LimbusPerformance({ lines, getPositionSec, onSeek }: Props) {
     const render = () => {
       if (stopped) return
       const { lines: lrcLines, getPositionSec } = propsRef.current
+      if (renderedLines !== lrcLines) {
+        renderedLines = lrcLines
+        lastLineIdx = -1
+        fading.length = 0
+      }
       const W = canvas.width
       const H = canvas.height
       const now = performance.now()
@@ -87,6 +93,9 @@ export function LimbusPerformance({ lines, getPositionSec, onSeek }: Props) {
           lineDur = Math.max(1500, (lrcLines[cur + 1]?.timeMs ?? posMs + 4000) - cand.timeMs)
         }
       }
+
+      const rows = line?.translation ? '2' : line ? '1' : '0'
+      if (canvas.dataset.rows !== rows) canvas.dataset.rows = rows
 
       // 行切换:旧行推入淡出数组,重置抖动种子
       if (line && cur !== lastLineIdx) {
@@ -140,13 +149,16 @@ export function LimbusPerformance({ lines, getPositionSec, onSeek }: Props) {
           chars.length,
           Math.ceil(((posMs - line.timeMs) / lineDur) * chars.length * 1.4)
         )
-        const fontPx = Math.min(44, Math.max(26, W / 26))
+        let fontPx = Math.min(44, Math.max(22, W / 18))
+        setFont(fontPx)
+        const estimate = ctx.measureText(line.text).width + chars.length * 4
+        if (estimate > W * .93) fontPx = Math.max(13, fontPx * (W * .93) / estimate)
         setFont(fontPx)
         ctx.textBaseline = 'alphabetic'
         const widths = chars.map(ch => ctx.measureText(ch).width + 4)
         const totalW = widths.reduce((a, b) => a + b, 0)
         let x = (W - totalW) / 2
-        const y = H * 0.5
+        const y = line.translation ? H * .44 : H * .52
 
         for (let i = 0; i < chars.length; i++) {
           const cw = widths[i]
@@ -172,6 +184,17 @@ export function LimbusPerformance({ lines, getPositionSec, onSeek }: Props) {
             ctx.restore()
           }
           x += cw
+        }
+        if (line.translation) {
+          ctx.save()
+          setFont(Math.max(14, Math.min(26, fontPx * .78)))
+          ctx.textAlign = 'center'
+          ctx.textBaseline = 'middle'
+          ctx.fillStyle = '#f3deac'
+          ctx.shadowColor = '#0a0a0a'
+          ctx.shadowBlur = 6
+          ctx.fillText(line.translation, W / 2, y + fontPx * 1.45, W * .92)
+          ctx.restore()
         }
       }
 

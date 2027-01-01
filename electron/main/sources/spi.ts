@@ -54,12 +54,12 @@ export interface SourceCaps {
 
 /**
  * 音源 Provider 接口 —— 所有 kind 的最终形态。
- * kind: 'gd' | 'lx-script' | 'musicfree-plugin' | 'http-api' | 'custom'
+ * kind: 'gd' | 'lx-script' | 'musicfree-plugin' | 'http-api' | 'custom' | 'account'
  */
 export interface SourceProvider {
   id: string
   name: string
-  kind: 'gd' | 'lx-script' | 'musicfree-plugin' | 'http-api' | 'custom'
+  kind: 'gd' | 'lx-script' | 'musicfree-plugin' | 'http-api' | 'custom' | 'account'
   caps: SourceCaps
   health: SourceHealth
 

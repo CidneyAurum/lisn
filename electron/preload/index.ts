@@ -23,6 +23,22 @@ const overlayControls = {
 }
 
 const api = {
+  netease: {
+    state: () => ipcRenderer.invoke('ncm:state'),
+    useWebsite: () => ipcRenderer.invoke('ncm:website'),
+    begin: () => ipcRenderer.invoke('ncm:begin'),
+    poll: (id:string) => ipcRenderer.invoke('ncm:poll',id),
+    cancel: (id:string) => ipcRenderer.invoke('ncm:cancel',id),
+    logout: () => ipcRenderer.invoke('ncm:logout'),
+    playlists: (page:number) => ipcRenderer.invoke('ncm:playlists',page),
+    songs: (id:string,page:number) => ipcRenderer.invoke('ncm:songs',id,page),
+    search: (keyword:string,page:number) => ipcRenderer.invoke('ncm:search',keyword,page),
+    onChange: (cb:(state:unknown)=>void) => {
+      const listener=(_event:unknown,state:unknown)=>cb(state)
+      ipcRenderer.on('ncm:state-changed',listener)
+      return ()=>ipcRenderer.removeListener('ncm:state-changed',listener)
+    }
+  },
   openOfficial: (target: unknown) => ipcRenderer.invoke('official:open', target),
   onOfficialAudio: (cb: () => void) => {
     const listener = () => cb()

@@ -1,3 +1,5 @@
+import { installNetease } from './netease'
+import { NETEASE_ID } from '../../shared/netease'
 import { registerOfficialPages } from './officialPages'
 import { app, BrowserWindow, Tray, Menu, ipcMain } from 'electron'
 import path from 'node:path'
@@ -150,7 +152,20 @@ app.whenReady().then(async () => {
   await lx.init()
   const mf = new MusicFreeManager(sourcesDir)
   await mf.init()
-  const registry = new SourceRegistry(lx, mf)
+  const account = installNetease(() => win, state => {
+    if (!state.connected) {
+      mediaServer.revokeProvider(NETEASE_ID)
+      downloads.cancelProvider(NETEASE_ID)
+    }
+    if (!state.connected && settings.get().pinnedProviderId === NETEASE_ID) {
+      settings.patch({mode:'auto', pinnedProviderId:null})
+      registry.mode = 'auto'
+    }
+    refreshSources()
+  })
+  if (!account.state().connected && settings.get().pinnedProviderId === NETEASE_ID)
+    settings.patch({mode:'auto', pinnedProviderId:null})
+  const registry = new SourceRegistry(lx, mf, account)
   registry.mode = settings.get().mode
   // 窗口可见前先注册内置和本地模板源；插件就绪后再补充。
   const templatesForPlayback = () => readState<{ templates: HttpSourceConfig[] }>(templatesPath, 'templates')?.templates ?? []
@@ -163,7 +178,7 @@ app.whenReady().then(async () => {
 
   registerOfficialPages(() => win)
   registerIpc({
-    getWin: () => win,
+    getWin: () => win, log: diagLog,
     registry, lx, mf, settings, downloads, mediaServer,
     templatesPath,
     playlists,

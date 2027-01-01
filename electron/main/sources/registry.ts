@@ -1,3 +1,9 @@
+import { NETEASE_ID } from '../../../shared/netease'
+import { AccountError, type NeteaseAccount } from '../neteaseAccount'
+import { platformId } from '../../../shared/trackIdentity'
+import { failureScope, XINGLAN } from '../../../shared/playback'
+import { searchKuwo, exactVersion, sameVersion } from './catalog'
+import { resourceId } from './playbackResolver'
 import { interruptible, plan, resolveDeadline, runPlan, type ResolveOptions, type Resolution } from './playbackResolver'
 import type { PlaybackReport } from '../../../shared/playback'
 import { SourceProvider, Song, SongOrigin, withTimeout } from './spi'
@@ -5,7 +11,7 @@ import { HttpGenericProvider, HttpSourceConfig } from './http-generic'
 import { LxSourceManager } from './lx-runner/manager'
 import { MusicFreeManager } from './musicfree/manager'
 import { RequestCache } from './requestCache'
-import { lyricHasTimeline } from '../../../shared/lrc'
+import { lyricHasTimeline, parseSynced } from '../../../shared/lrc'
 
 export class ResolveError extends Error {
   constructor(msg: string, public code: 'all-failed' | 'manual-blocked' = 'all-failed') { super(msg) }
@@ -46,13 +52,36 @@ function normalizeKey(name: string, artist: string): string {
 
 function mergeSongs(target: Map<string, Song>, list: Song[]): number {
   let added = 0
+  // 兼容历史歌单的显示键。短键相同绝不能直接当作同一录音。
+  const buckets = new Map<string, Song[]>()
+  for (const s of list) {
+    if (!s?.name) continue
+    const key = normalizeKey(s.name,s.artist)
+    if (!buckets.has(key)) buckets.set(key, [])
+    buckets.get(key)!.push(s)
+  }
+  const identity = (o: SongOrigin) => o.platform + ':' + (platformId(o) || o.songId)
   for (const raw of list) {
     const origins = raw.origins.filter(o => o.platform !== 'mg')
     if (!origins.length && raw.origins.length) continue
     const s = origins.length === raw.origins.length ? raw : { ...raw, origins }
     if (!s?.name) continue
-    const key = normalizeKey(s.name, s.artist)
-    const found = target.get(key)
+    const prefix = normalizeKey(s.name, s.artist)
+    const rowKeys = new Set(origins.map(identity))
+    const sharedId = (other:Song)=>other.origins.some(o=>rowKeys.has(identity(o)) && !!platformId(o))
+    const unique = (x:Song, platform:string) => {
+      const matches = buckets.get(prefix)!.filter(other=>sameVersion(x,other))
+      return new Set(matches.flatMap(other=>other.origins.filter(o=>o.platform===platform).map(identity))).size===1
+    }
+    const candidates = [...target.values()].filter(x=>x.key===prefix || x.key.startsWith(prefix+'|'))
+    const found = candidates.find(sharedId) ?? candidates.find(x=>sameVersion(x,s) &&
+      origins.every(o=>unique(x,o.platform)) && x.origins.every(o=>unique(s,o.platform)))
+    let key = prefix
+    if (!found && target.has(key)) {
+      const tag = origins[0] ? identity(origins[0]) : String(target.size)
+      key = prefix+'|'+tag
+      if (target.has(key)) key += '|'+target.size
+    }
     if (found) {
       for (const o of s.origins) {
         if (!found.origins.some(x => x.providerId === o.providerId && x.platform === o.platform && x.songId === o.songId)) found.origins.push(o)
@@ -74,10 +103,15 @@ export class SourceRegistry {
   private picCache = new RequestCache<string | undefined>()
   private lyricCache = new RequestCache<string | undefined>()
 
-  constructor(public lx: LxSourceManager, public mf?: MusicFreeManager) {}
+  // 脚本缓存只认识地址，不知道该地址是否被播放器判为提醒。只存摘要和到期时间。
+  private readonly invalidMedia = new Map<string,number>()
+  private readonly versionMatches = new RequestCache<SongOrigin | undefined>(180000, 30000, 140)
+
+  constructor(public lx: LxSourceManager, public mf?: MusicFreeManager, private account?:NeteaseAccount) {}
 
   rebuild(httpTemplates: HttpSourceConfig[] = []): void {
     const list: SourceProvider[] = []
+    if (this.account?.state().connected) list.push(this.account.provider)
     for (const entry of this.lx.entries) {
       if (!entry.enabled) continue
       const p = this.lx.providerFor(entry)
@@ -104,6 +138,7 @@ export class SourceRegistry {
     this.providers = list
     this.picCache.clear()
     this.lyricCache.clear()
+    this.versionMatches.clear()
   }
 
   snapshot() {
@@ -118,7 +153,10 @@ export class SourceRegistry {
    */
   async search(keyword: string, page = 1): Promise<SearchPage> {
     const searchers = this.providers.filter(p => p.search && p.health.status !== 'disabled')
-    const lists = await Promise.all(searchers.map(p => withTimeout(p.search!(keyword, page), 12000).catch(() => [] as Song[])))
+    const jobs = searchers.map(p => withTimeout(p.search!(keyword, page), 8000).catch(() => [] as Song[]))
+    if (this.providers.some(p => p.id === 'lx:pack-xinglan'))
+      jobs.push(searchKuwo(keyword,page).catch(()=>[]))
+    const lists = await Promise.all(jobs)
     const mergedSongs = new Map<string, Song>()
     mergeSongs(mergedSongs, lists.flat())
     const songs = [...mergedSongs.values()]
@@ -129,6 +167,11 @@ export class SourceRegistry {
   }
 
   reportPlayback(report: PlaybackReport): void {
+    if (report.status==='failed' && report.kind==='notice' && report.providerId===XINGLAN &&
+        report.resourceId && /^[A-Za-z0-9_-]{43}$/.test(report.resourceId)) {
+      if (this.invalidMedia.size>=128) this.invalidMedia.delete(this.invalidMedia.keys().next().value!)
+      this.invalidMedia.set(report.resourceId, Date.now()+20*60000)
+    }
     const health = this.providers.find(p => p.id === report.providerId)?.health
     if (!health) return
     if (report.status === 'playing') {
@@ -142,11 +185,61 @@ export class SourceRegistry {
   }
 
   async resolveUrl(song: Song, quality: string, opts: ResolveOptions = {}): Promise<ResolveResult> {
+    for(const [hash,expiry] of this.invalidMedia) if(expiry<=Date.now())this.invalidMedia.delete(hash)
+    if(this.invalidMedia.size)opts={...opts,resources:[...opts.resources??[],...this.invalidMedia.keys()]}
     const chain = QUALITY_CHAIN[quality] ?? ['320k', '128k']
     const deadline = resolveDeadline(opts)
-    const available = this.providers
-    const groups = plan(available, song, chain, opts)
-    const candidates = groups.length
+    const cloudSong=song.origins.some(o=>o.providerId===NETEASE_ID)
+    if(cloudSong && opts.pinnedProviderId && opts.pinnedProviderId!==NETEASE_ID)
+      throw new ResolveError('请先切回自动选择，用网易云账号操作云端曲目','manual-blocked')
+    if ((cloudSong || opts.pinnedProviderId===NETEASE_ID) && !this.account?.state().connected)
+      throw new AccountError('login')
+    const linked = this.account?.state().connected
+    if (this.account && linked && (!opts.pinnedProviderId || opts.pinnedProviderId===NETEASE_ID)) {
+      const origin = song.origins.find(o=>o.platform==='wy')
+      const target=origin ?? ((opts.pinnedProviderId===NETEASE_ID || opts.download) ?
+        await this.account.identify(song,opts.signal) : undefined)
+      if(target){
+        const account = this.account
+        if(opts.excludeProviders?.includes(NETEASE_ID) || opts.standby) throw new AccountError('invalid')
+        const media=await account.media(target,quality,opts.download?'download':'play',opts.signal)
+        const id=resourceId(media.url)
+        if(opts.resources?.includes(id)) throw new AccountError('invalid')
+        return {providerId:NETEASE_ID,platform:'wy',quality:media.quality,resourceId:id,url:media.url}
+      }
+      if(cloudSong || opts.pinnedProviderId===NETEASE_ID) throw new AccountError('mismatch')
+    }
+    const available=this.providers.filter(p=>p.id!==NETEASE_ID)
+    const groups=plan(available, song, chain, opts)
+    const star=available.find(p=>p.id===XINGLAN && p.health.status!=='disabled')
+    // 旧歌单可能只有一个平台。只查询用户已启用的检索插件和星澜随附的酷我目录。
+    // 先给原平台机会，最多两个工作线程，首选成功时取消尚未完成的同曲补查。
+    if (star && opts.preferReliable!==false && !song.key.startsWith('local:') &&
+        song.name && song.artist && song.artist!=='未知歌手' && (song.album||song.durationMs) &&
+        song.origins.some(o=>['wy','tx','kw','kg'].includes(o.platform))) {
+      const key=this.metadataKey(song)
+      const keyword=song.name.trim()+' '+song.artist.trim()
+      const present=new Set(song.origins.map(o=>o.platform))
+      const choices = []
+      for(const platform of ['wy','tx','kw']) {
+        if(present.has(platform))continue
+        const metadata=available.find(p=>p.id==='mf:sub-'+platform && p.caps.metadataOnly &&
+          p.health.status!=='disabled' && p.caps.platforms.includes(platform as any) && p.search)
+        if(platform!=='kw' && !metadata)continue
+        const origin={platform,songId:'',providerId:metadata?.id ?? 'catalog:kw'}
+        const extra=plan([star],{...song,origins:[origin]},chain,opts)[0]
+        if(!extra)continue
+        const match=async (signal:AbortSignal) => this.versionMatches.get(platform+'|'+key,async()=>{
+          const hits=platform==='kw'?await searchKuwo(keyword,1,signal):await metadata!.search!(keyword,1)
+          signal.throwIfAborted()
+          return exactVersion(song,hits,platform)
+        })
+        choices.push(extra.map(item=>({...item,match})))
+      }
+      // 已经随歌单保存的其他平台编号优先于补查。
+      groups.push(...choices)
+    }
+    const candidates = new Set(groups.map(g=>failureScope(g[0].route))).size
     const result = await runPlan(groups, opts, deadline)
     if (result) {
       if (candidates > 1 && !opts.pinnedProviderId && opts.preferReliable !== false) result.hasAlternative = true
@@ -177,6 +270,7 @@ export class SourceRegistry {
   async getPic(song: Song): Promise<string | undefined> {
     if (song.origins.length && song.origins.every(o => o.platform === 'mg')) return undefined
     if (song.picUrl) return song.picUrl
+    if (song.origins.some(o=>o.providerId===NETEASE_ID)) return
     return this.picCache.get(this.metadataKey(song), () => this.loadPic(song))
   }
 
@@ -205,7 +299,13 @@ export class SourceRegistry {
   private async loadLyric(song: Song): Promise<string | undefined> {
     if (song.key.startsWith('local:')) return
     const origins = song.origins.filter(o => o.platform !== 'mg')
-    const sources = this.providers.filter(p => p.getLyric && p.health.status !== 'disabled')
+    const fromAccount = origins.some(o=>o.providerId===NETEASE_ID)
+    const sources = this.providers.filter(p => p.getLyric && p.health.status !== 'disabled' &&
+      (!fromAccount || p.id===NETEASE_ID))
+    // 歌词取用独立于播放。只向网易云传它自己的曲目编号。
+    const native=origins.find(o=>o.platform==='wy')
+    if(fromAccount && !this.account?.state().connected) return
+    if(native && this.account && !sources.some(p=>p.id===NETEASE_ID))sources.unshift(this.account.provider)
     const tasks: { provider: SourceProvider; origin: SongOrigin; priority: number }[] = []
     for (const p of sources) {
       const compatible = origins.filter(o => p.caps.platforms.some(platform => platform === o.platform))
@@ -223,23 +323,33 @@ export class SourceRegistry {
       }
     }
     if (!tasks.length) return
-    tasks.sort((a,b)=>a.priority-b.priority)
+    tasks.sort((a,b)=>Number(b.provider.id===NETEASE_ID)-Number(a.provider.id===NETEASE_ID) || a.priority-b.priority)
     const gate = new AbortController()
     const timeout = setTimeout(() => gate.abort(), 10_000)
+    let plain: string | undefined
+    let accept!: (text:string)=>void
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const fallback = new Promise<string>(resolve=>{accept=resolve})
     const worker = async (lag: number) => {
       if (lag) await new Promise<void>(resolve => setTimeout(resolve, lag))
       while (tasks.length && !gate.signal.aborted) {
         const {provider, origin} = tasks.shift()!
         try {
           const text = await interruptible(gate.signal, () => withTimeout(provider.getLyric!(origin,song), 6500))
-          if (text && lyricHasTimeline(text) && this.lyricMatchesSong(text, song)) return text
+          if (!text || !lyricHasTimeline(text) || !this.lyricMatchesSong(text, song)) continue
+          // 给另一条线路很短的补译窗口，避免原文先返回时丢掉现成的译文。
+          if (!native || parseSynced(text).some(l=>l.translation) || provider.id===NETEASE_ID && !tasks.length && !plain) return text
+          if (!plain) {
+            plain=text
+            timer=setTimeout(()=>accept(text),650)
+          }
         } catch { /* 下一份匹配记录 */ }
       }
       throw new Error('没有同步歌词')
     }
-    try { return await Promise.any(tasks.length > 1 ? [worker(0),worker(280)] : [worker(0)]) }
-    catch { return undefined }
-    finally { clearTimeout(timeout); gate.abort() }
+    const jobs=tasks.length>1 ? [worker(0),worker(280)] : [worker(0)]
+    try { return await Promise.race([Promise.any(jobs).catch(()=>plain),fallback]) }
+    finally { clearTimeout(timer); clearTimeout(timeout); gate.abort() }
   }
 
   /** 歌词质量门:歌名非现场版但歌词头部标注 现场/Live → 视为错版,换源 */

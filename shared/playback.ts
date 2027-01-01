@@ -3,7 +3,7 @@ export const PLAYBACK_BUDGET_MS = 12_000
 export const MAX_OPENS = 4
 export const STABLE_SECONDS = 30
 export type PlaybackStage = 'idle' | 'resolving' | 'buffering' | 'playing' | 'paused' | 'recovering' | 'failed'
-export type FailureKind = 'timeout' | 'source' | 'network' | 'format' | 'notice' | 'local' | 'device' | 'locked'
+export type FailureKind = 'timeout' | 'source' | 'network' | 'format' | 'notice' | 'local' | 'device' | 'locked' | 'account'
 export interface Route {
   providerId: string
   platform: string
@@ -32,9 +32,14 @@ export type PlaybackReport = {
   providerId: string
   platform: string
   quality: string
+  resourceId?: string
   status: 'playing' | 'failed'
   kind?: FailureKind
 }
+// 星澜的不同平台有独立线路。同一平台的所有音质共享一次失败判定。
+export const XINGLAN = 'lx:pack-xinglan'
+export const failureScope = (r: Pick<Route,'providerId'|'platform'>) =>
+  r.providerId === XINGLAN ? XINGLAN + '@' + r.platform : r.providerId
 export const routeKey = (r: Route): string => JSON.stringify([r.providerId, r.platform, r.quality])
 
 export const failureLabel: Record<FailureKind, string> = {
@@ -45,5 +50,6 @@ export const failureLabel: Record<FailureKind, string> = {
   notice: '音源返回了过期提示或不完整音频，请检查音源授权或更换音源',
   local: '本地文件不可读，请检查文件位置和格式',
   device: '无法启动音频输出，请检查设备后重试',
+  account: '网易云账号或曲目授权不可用，请检查登录状态与曲目权限',
   locked: '锁定的音源无法播放，可切回自动选择'
 }

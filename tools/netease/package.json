@@ -1,0 +1,10 @@
+{
+  "name": "lisn-netease-runtime",
+  "version": "1.0.0",
+  "private": true,
+  "description": "LISN build dependencies for the restored account client",
+  "dependencies": {
+    "crypto-js": "4.2.0",
+    "qrcode": "1.5.4"
+  }
+}

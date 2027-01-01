@@ -1,3 +1,4 @@
+import { withTranslation } from '../../../shared/lrc'
 import { networkSignal } from './playbackResolver'
 import { SourceProvider, Song, SongOrigin, Platform, UA, markOk, markFail, withTimeout } from './spi'
 
@@ -90,7 +91,7 @@ export class GdProvider implements SourceProvider {
       if (!raw) return undefined
       // 外语歌优先中文翻译:GD 返回 tlyric 时按时间就近替换行文本
       const tlyric = typeof j?.tlyric === 'string' ? j.tlyric : ''
-      if (tlyric && isForeignLyric(raw)) return mergeTranslation(raw, tlyric)
+      if (tlyric && isForeignLyric(raw)) return withTranslation(raw, tlyric)
       return raw
     } catch { return undefined }
   }

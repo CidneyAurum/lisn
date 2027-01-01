@@ -25,6 +25,7 @@ const live = process.env.LISN_QA_OFFICIAL === '1'
 const qaTrack = path.join(userData,'QA - Local.mp3')
 fs.copyFileSync(path.join(__dirname,'../../qa-local/tones/LISN - Tone 186.mp3'),qaTrack)
 fs.writeFileSync(qaTrack.replace(/\.mp3$/,'.lrc'),'[00:00.00]TEST 001\n[00:05.00]TEST 002\n[00:14.00]TEST 003')
+fs.writeFileSync(qaTrack.replace(/\.mp3$/,'.zh.lrc'),'[00:00.12]测试一\n[00:05.00]测试二\n[00:14.10]测试三')
 fs.writeFileSync(path.join(userData,'settings.json'),JSON.stringify({autoCheckUpdates:false,downloadDir:userData,desktopLyrics:true,limbus:{position:'top'}}))
 const fixture = path.join(userData,'sources')
 fs.mkdirSync(fixture)
@@ -165,6 +166,53 @@ async function inspect() {
   await run('A.currentTime=10;true')
   await until(async()=>await onOverlay("document.querySelector('canvas').dataset.index")!==before && await pixels()>25,'seek')
   test('暂停拖动后切句')
+  await run('S().setFullPlayer(true);true')
+  await until(()=>run("document.querySelectorAll('.lyric-language button').length===3"),'mode controls')
+  const change=async mode=>{
+    await run("document.querySelector('[data-language="+mode+"]').click();true")
+    await until(()=>run("S().settings.lyricLanguage==="+JSON.stringify(mode)),'saved mode')
+  }
+  const pauseAt=await run('A.currentTime')
+  await change('both')
+  await until(()=>run("document.querySelector('.lrc-line.on .lrc-translation')?.textContent==='测试二'"),'bilingual row')
+  await until(async()=>await onOverlay("document.querySelector('canvas').dataset.rows")==='2' && await pixels()>50,'overlay translation')
+  // 不能只比较 DOM 状态。逐行读像素，确认两组字形之间确实留有空隙。
+  const rowBands=async (execute,selector)=>execute('('+(() => {
+    const c=document.querySelector('CANVAS_QA')
+    const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data
+    const bands=[]
+    for(let y=0;y<c.height;y++){
+      let count=0
+      for(let x=0;x<c.width&&count<4;x++)if(d[(y*c.width+x)*4+3]>205)count++
+      if(count<4)continue
+      const last=bands.at(-1)
+      if(!last||y-last[1]>3)bands.push([y,y])
+      else last[1]=y
+    }
+    return bands.filter(([a,b])=>b-a>4)
+  }).toString().replace('CANVAS_QA',selector)+')()')
+  const separate=rows=>rows.length===2 && rows[1][0]-rows[0][1]>=5
+  await until(async()=>separate(await rowBands(onOverlay,'canvas')),'overlapping bilingual overlay')
+  const bands=await rowBands(onOverlay,'canvas')
+  console.log('CHECK 桌面歌词两行间距 '+(bands[1][0]-bands[0][1])+'px')
+  await picture(overlay,'bilingual-overlay')
+  await picture(main,'bilingual-list')
+  await run("document.querySelector('[title^=Limbus]').click();true")
+  await until(()=>run("document.querySelector('.fp-limbus canvas')?.dataset.rows==='2'"),'performance translation')
+  await until(async()=>separate(await rowBands(run,'.fp-limbus canvas')),'overlapping bilingual performance')
+  await picture(main,'bilingual-performance')
+  await change('zh')
+  await until(()=>run("document.querySelector('.fp-limbus canvas')?.dataset.rows==='1'"),'one row')
+  await run("document.querySelector('[title^=Limbus]').click();true")
+  await until(()=>run("document.querySelector('.lrc-line.on')?.textContent==='测试二'"),'Chinese')
+  await change('original')
+  await until(()=>run("document.querySelector('.lrc-line.on')?.textContent==='TEST 002'"),'original')
+  await change('both')
+  assert.equal(await run('A.paused'),true)
+  assert(Math.abs(await run('A.currentTime')-pauseAt)<.1)
+  assert.equal(JSON.parse(fs.readFileSync(path.join(userData,'settings.json'))).lyricLanguage,'both')
+  await run('S().setFullPlayer(false);true')
+  test('原文、中文、双语在桌面、全屏列表和演出切换，不改暂停位置')
   assert.equal(await run('glass.limbusToggle()'),false)
   assert.equal(await run('glass.limbusToggle()'),true)
   await until(async()=>await text()==='line' && await pixels()>25,'reopen')

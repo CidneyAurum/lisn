@@ -145,7 +145,7 @@ test('concurrent keywords and pages keep their own results despite reverse compl
 test('search normalizes real provider songs without changing the provider objects', async () => {
   const original = song('Ｈｅｌｌｏ－世界')
   original.artist = 'Artist feat. Guest'
-  const duplicate = song(' hello 世界 ', 'second', '2')
+  const duplicate = song(' hello 世界 ', 'second', '1')  // 同一平台的同一个编号
   duplicate.artist = 'artist/Guest'
   duplicate.album = 'album'
   const result = await registry(
@@ -451,4 +451,72 @@ test('旧平台的同步歌词获取慢时由另一份匹配记录接替，普�
   const t=Date.now()
   assert.equal(await registry(a,b).getLyric(song()),lines)
   assert(Date.now()-t < 2500)
+})
+
+test('显示键相同，平台编号不同又缺少版本信息时保留两条独立结果',async()=>{
+  const a=song('TEST','first','1'), b=song(' TEST ','second','2')
+  const result=await registry(provider('first',{search:async()=>[a,b]})).search('TEST')
+  assert.equal(result.songs.length,2)
+  assert.notEqual(result.songs[0].key,result.songs[1].key)
+})
+test('合并结果检查歌手全名、专辑、时长与同一平台的歧义，保留唯一同版',async()=>{
+  const base={...song('Signal'),artist:'LongName QA',album:'Set',durationMs:121000}
+  const alt={...base,origins:[{providerId:'other',platform:'wy',songId:'34'}]}
+  const hits=async(...arr:Song[])=>(await registry(provider('first',{search:async()=>[base,...arr]})).search('Signal')).songs
+  for(const mismatch of [{artist:'LongName XY'},{durationMs:130000},{album:'Set II'}]) {
+    const result=await hits({...alt,...mismatch})
+    assert.equal(result.length,2)
+    assert.notEqual(result[0].key,result[1].key)
+  }
+  assert.equal((await hits({...alt,durationMs:119500}))[0].origins.length,2)
+  const many=await hits(alt,{...alt,origins:[{...alt.origins[0],songId:'35'}]})
+  assert.equal(many.length,3)
+})
+test('星澜只淘汰发生提示音的那个平台，包括此平台的所有音质',async()=>{
+  const star=provider('lx:pack-xinglan',{caps:{platforms:['kw','wy'],qualities:['flac','128k'],supportsSearch:false}})
+  const t=song();t.origins.push({platform:'wy',songId:'60',providerId:'test'})
+  const options={excludeProviders:['lx:pack-xinglan@kw']}
+  const groups=plan([star],t,['flac','128k'],options)
+  assert.deepEqual(groups.flat().map(it=>it.route.platform),['wy','wy'])
+  assert.equal(plan([star],t,['128k'],{excludeProviders:[star.id]}).length,0)
+})
+
+test('只有 QQ 编号的旧歌单可由启用的网易云检索补齐，已关掉的插件不会被调用',async()=>{
+  const item:Song={...song('Signal','first','012ABC98700000'),artist:'QA',durationMs:40000,
+    origins:[{providerId:'qa',platform:'tx',songId:'012ABC98700000'}]}
+  const hits:Song={...item,origins:[{providerId:'mf:sub-wy',platform:'wy',songId:'88333123'}]}
+  let lookups=0
+  const mf=provider('mf:sub-wy',{caps:{metadataOnly:true,supportsSearch:true,qualities:[],platforms:['wy']},
+    search:async()=>{lookups++;return [hits]}})
+  const star=provider('lx:pack-xinglan',{caps:{platforms:['wy','tx'],qualities:['128k'],supportsSearch:false},
+    resolveUrl:async o=>{
+      if(o.platform!=='wy')throw Error('empty')
+      assert.equal(o.songId,'88333123')
+      return 'http://localhost/ok'
+    }})
+  const reg=registry(star,mf)
+  const response=await reg.resolveUrl(item,'128k',{hedgeMs:1})
+  assert.equal(response.platform,'wy')
+  assert.equal(response.crossPlatform,true)
+  assert.equal(item.origins.length,1)
+  assert.equal(lookups,1)
+  mf.health.status='disabled'
+  await assert.rejects(reg.resolveUrl(item,'128k'))
+  assert.equal(lookups,1)
+})
+test('星澜缓存再次给出已识别的提示音时，换同曲另一平台，不再打开错误内容',async()=>{
+  const bad='http://localhost/short'
+  const star=provider('lx:pack-xinglan',{caps:{platforms:['kw','tx'],qualities:['128k'],supportsSearch:false},
+    resolveUrl:async o=>o.platform==='kw'?bad:'http://localhost/valid'})
+  const reg=registry(star)
+  const item=song('Check')
+  item.origins.push({platform:'tx',providerId:'legacy',songId:'012QATEST56789'})
+  const first=await reg.resolveUrl(item,'128k',{hedgeMs:1})
+  assert.equal(first.url,bad)
+  assert.equal(first.hasAlternative,true)
+  reg.reportPlayback({requestId:'test',providerId:star.id,platform:'kw',quality:'128k',
+    status:'failed',kind:'notice',resourceId:first.resourceId})
+  const second=await reg.resolveUrl(item,'128k',{hedgeMs:1})
+  assert.equal(second.platform,'tx')
+  assert.notEqual(second.url,bad)
 })

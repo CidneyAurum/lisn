@@ -3,17 +3,30 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { Song, SongOrigin, SourceProvider } from './spi'
-import { PLAYBACK_BUDGET_MS, routeKey, type PlaybackOptions, type Route } from '../../../shared/playback'
+import { PLAYBACK_BUDGET_MS, routeKey, failureScope, type PlaybackOptions, type Route } from '../../../shared/playback'
 
 export interface Resolution extends Route { url: string; resourceId: string; hasAlternative?: boolean }
 export interface ResolveOptions extends Partial<PlaybackOptions> {
   pinnedProviderId?: string | null
   signal?: AbortSignal
+  download?: boolean
   hedgeMs?: number
   perAttemptMs?: number
+  onAttempt?: (info: {provider:string;platform:string;quality:string;outcome:string;elapsed:number;requests:number;statuses:number[]}) => void
 }
-export interface Attempt { p: SourceProvider; origin: SongOrigin; route: Route; song: Song }
+export interface Attempt { p: SourceProvider; origin: SongOrigin; route: Route; song: Song;
+  match?: (signal:AbortSignal) => Promise<SongOrigin | undefined> }
 const context = new AsyncLocalStorage<AbortSignal>()
+const metrics = new AsyncLocalStorage<{ statuses: number[]; requests: number; star: boolean }>()
+// 不保存请求地址、参数和响应内容。星澜先并发请求前三个后端，均无结果后才尝试其余后端。
+export function beginSourceRequest(timeout: number): { limit: number; report: (status:number) => void } {
+  const m = metrics.getStore()
+  if (m) m.requests++
+  const limit = m?.star ? Math.min(timeout, 1850) : timeout
+  return { limit, report: status => {
+    if (m && m.statuses.length < 8) m.statuses.push(Number.isFinite(status) ? status : 0)
+  }}
+}
 
 /** 把本轮取消传到插件内部的 fetch，不干扰并行的搜索、歌词或下载。 */
 export function networkSignal(other?: AbortSignal | null): AbortSignal | undefined {
@@ -60,12 +73,16 @@ export function plan(providers: SourceProvider[], song: Song, chain: string[], o
         const route = { providerId: p.id, platform: origin.platform, quality }
         const key = routeKey(route)
         const distinct = JSON.stringify([key, origin.songId])
-        if (exclude.has(key) || seen.has(distinct)) continue
+        if (excludeProviders.has(failureScope(route)) || exclude.has(key) || seen.has(distinct)) continue
         seen.add(distinct)
         group.push({ p, origin, route, song })
       }
     }
-    if (group.length) groups.push(group)
+    if (p.id === 'lx:pack-xinglan' && group.length && options.preferReliable !== false) {
+      // 同一脚本的不同平台有各自的后端。先尝试已有匹配的酷我，保留其他平台。
+      const targets = [...new Set(group.map(a => a.origin.platform))].sort((a,b) => Number(b === 'kw') - Number(a === 'kw'))
+      for (const target of targets) groups.push(group.filter(a => a.origin.platform === target))
+    } else if (group.length) groups.push(group)
   }
   if (options.pinnedProviderId || options.preferReliable === false) return groups
   const seenBackends = new Set<string>()
@@ -102,34 +119,59 @@ export async function runPlan(groups: Attempt[][], options: ResolveOptions, dead
     if (lag) await delay(lag, undefined, { signal: combined })
     while (groups.length && !combined.aborted && Date.now() < deadline) {
       const group = groups.shift()!
-      for (const { p, origin, route, song } of group) {
+      for (const [index, { p, origin, route, song, match }] of group.entries()) {
         combined.throwIfAborted()
         const remaining = deadline - Date.now()
         if (remaining <= 0) throw new Error('解析超时')
         const attempt = new AbortController()
-        const limit = setTimeout(() => attempt.abort(new Error('解析超时')), Math.min(remaining, cap))
+        const star = p.id === 'lx:pack-xinglan'
+        const attemptCap = star && !options.perAttemptMs ? (remaining > 5500 ? 4550 : 2800) : cap
+        const limit = setTimeout(() => attempt.abort(new Error('解析超时')), Math.min(remaining, attemptCap))
+        const counters = { statuses: [] as number[], requests:0, star }
+        const started = Date.now()
+        let outcome = 'unavailable'
+        let matching = !!match
         const signal = AbortSignal.any([combined, attempt.signal])
         try {
-          const url = await interruptible(signal, () => p.resolveUrl(origin, route.quality, song))
+          const lookup = match ? AbortSignal.any([signal,AbortSignal.timeout(Math.min(3500,remaining))]) : signal
+          const candidate = match ? await interruptible(lookup,()=>match(lookup)) : origin
+          if (!candidate || candidate.platform !== route.platform) { outcome = 'no-match'; break }
+          matching=false
+          const url = await metrics.run(counters, () => interruptible(signal, () => p.resolveUrl(candidate, route.quality, song)))
           const parsed = new URL(url)
           if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) continue
           const id = resourceId(url)
-          if (unavailable.has(id)) continue
-          return { ...route, url, resourceId: id }
+          if (unavailable.has(id)) { outcome='excluded'; continue }
+          outcome = 'resolved'
+          return { ...route, url, resourceId: id, ...(match ? {crossPlatform:true, note:'同曲匹配'} : {}) }
         } catch {
           combined.throwIfAborted()
           // 同一源超时先让出机会，不能让多个低音质重试耗尽预算。
+          if (matching && !attempt.signal.aborted) { outcome='lookup-failed'; break }
           if (attempt.signal.aborted) {
-            timeouts.push({ p, origin, route, song })
+            outcome = 'timeout'
+            if (!match) timeouts.push({ p, origin, route, song })
             if (groups.length) break
           }
-        } finally { clearTimeout(limit) }
+        } finally {
+          clearTimeout(limit)
+          if (!combined.aborted) {
+            options.onAttempt?.({provider:p.id,platform:String(origin.platform),quality:route.quality,
+              outcome,elapsed:Date.now()-started,requests:counters.requests,statuses:[...counters.statuses]})
+          }
+        }
+        // 星澜一档会查询多个后端。先给另一平台一次机会，再重试本平台低音质。
+        if(star && options.preferReliable!==false && groups.length && group.length>index+1) {
+          groups.push(group.slice(index+1))
+          break
+        }
       }
     }
     throw new Error('候选已用尽')
   }
   try {
-    const hedge = groups.length > 1 && !options.standby && options.preferReliable !== false && !options.pinnedProviderId
+    const hedge = groups.length > 1 && !options.standby && options.preferReliable !== false &&
+      (!options.pinnedProviderId || options.pinnedProviderId === 'lx:pack-xinglan')
     const workers = [worker(0)]
     if (hedge) workers.push(worker(options.hedgeMs ?? 650))
     return await Promise.any(workers)

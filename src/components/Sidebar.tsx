@@ -1,9 +1,9 @@
-import { Search, Download, Library, Radio, Settings2, Compass, ListMusic, Plus, Heart, History, ArrowUpRight } from 'lucide-react'
+import { Cloud, Search, Download, Library, Radio, Settings2, Compass, ListMusic, Plus, Heart, History, ArrowUpRight } from 'lucide-react'
 import { useStore, type View } from '../stores/store'
 
 type Item = [View, string, typeof Search]
 const browse: Item[] = [['discover', '发现', Compass], ['search', '搜索', Search]]
-const music: Item[] = [['favorites', '我的收藏', Heart], ['recent', '最近播放', History],
+const music: Item[] = [['netease','我的网易云', Cloud], ['favorites', '我的收藏', Heart], ['recent', '最近播放', History],
   ['library', '本地音乐', Library], ['downloads', '下载管理', Download]]
 const tools: Item[] = [['sources', '音源中心', Radio], ['settings', '设置', Settings2]]
 

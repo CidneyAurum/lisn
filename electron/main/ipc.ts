@@ -1,3 +1,4 @@
+import { withTranslation } from '../../shared/lrc'
 import { ipcMain, dialog, shell, BrowserWindow, app } from 'electron'
 import fs from 'node:fs'
 import { readState, writeState, libraryPath } from './stateFiles'
@@ -15,6 +16,7 @@ import { read as id3Read } from 'node-id3'
 
 export interface IpcDeps {
   getWin: () => BrowserWindow | null
+  log?: (event:string) => void
   registry: SourceRegistry
   lx: LxSourceManager
   mf?: import('./sources/musicfree/manager').MusicFreeManager
@@ -74,7 +76,13 @@ export function registerIpc(deps: IpcDeps): void {
     if (id) resolving.set(id, controller)
     try {
       const { url, ...route } = await registry.resolveUrl(payload.song, payload.quality, {
-        ...payload.options, pinnedProviderId: payload.pinnedProviderId, signal: controller.signal
+        ...payload.options, download:false, pinnedProviderId: payload.pinnedProviderId, signal: controller.signal,
+        onAttempt: a => {
+          const label = (v: string) => String(v).replace(/[^a-zA-Z0-9:_-]/g,'').slice(0,50)
+          deps.log?.('[route] provider=' + label(a.provider) + ' platform=' + label(a.platform) +
+            ' quality=' + label(a.quality) + ' result=' + a.outcome + ' ms=' + a.elapsed +
+            ' requests=' + a.requests + ' statuses=' + a.statuses.join(','))
+        }
       })
       controller.signal.throwIfAborted()
       return { ...route, streamUrl: mediaServer.streamUrlFor(url, {
@@ -95,7 +103,9 @@ export function registerIpc(deps: IpcDeps): void {
       try { fp = libraryPath(settings.get().downloadDir, song.key.slice('local:'.length)) } catch { return null }
       try {
         const lrcPath = fp.replace(/\.(mp3|flac)$/i, '.lrc')
-        if (fs.existsSync(lrcPath)) return fs.readFileSync(lrcPath, 'utf-8')
+        const zhPath = fp.replace(/\.(mp3|flac)$/i, '.zh.lrc')
+        if (fs.existsSync(lrcPath)) return withTranslation(fs.readFileSync(lrcPath, 'utf-8'),
+          fs.existsSync(zhPath) ? fs.readFileSync(zhPath,'utf8') : undefined)
       } catch { /* next */ }
       try {
         const tags: any = id3Read(fp)

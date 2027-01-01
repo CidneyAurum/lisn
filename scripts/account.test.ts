@@ -1,0 +1,177 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { AccountError, NeteaseAccount, accountSong, grantedAudio, type AccountTransport, type Grant, type GrantStore } from '../electron/main/neteaseAccount'
+import { displayLyrics, lyricText, parseSynced, withTranslation } from '../shared/lrc'
+import { NETEASE_ID } from '../shared/netease'
+import { exactVersion, kuwoItem } from '../electron/main/sources/catalog'
+import { SourceRegistry } from '../electron/main/sources/registry'
+import { plan, runPlan } from '../electron/main/sources/playbackResolver'
+import { buildMusicInfo } from '../electron/main/sources/lx-runner/manager'
+import type { Song, SourceProvider } from '../electron/main/sources/spi'
+
+const row={id:12345,name:'Test',ar:[{name:'QA'}],al:{name:'Signals'},dt:40000}
+const track=accountSong(row)!
+function box(loaded?:Grant){
+  let value=loaded
+  const store:GrantStore={load:()=>value,save:v=>{value=v;return true},clear:()=>{value=undefined}}
+  return store
+}
+const web:Grant={uid:'42',nickname:'QA',cookie:{},method:'website'}
+function ok(data:object) {return {status:200,body:{code:200,...data}}}
+const access=()=>ok({data:{account:{id:42},profile:{nickname:'QA',userId:42}}})
+const item=(op:string)=>({id:12345,code:200,type:'mp3',br:128000,url:'https://test.music.126.net/'+op+'?test=fixture'})
+const fake:AccountTransport=async (name)=>{
+  if(name==='login_qr_key') return ok({data:{unikey:'mock-key-001'}})
+  if(name==='login_qr_create') return ok({data:{qrimg:'data:image/png;base64,YWJj'}})
+  if(name==='login_qr_check') return {...ok({code:803}),cookie:['MUSIC_U=only-in-memory; HttpOnly; Secure','unrelated=ignored']}
+  if(name==='login_status') return access()
+  if(name==='cloudsearch') return ok({result:{songs:[row]}})
+  if(name==='user_playlist') return ok({playlist:[{id:42,name:'QA',trackCount:1}],more:false})
+  if(name==='playlist_track_all')return ok({songs:[row]})
+  if(name==='song_url_v1')return ok({data:[item('play')]})
+  if(name==='song_download_url_v1')return ok({data:item('download')})
+  if(name==='lyric')return ok({lrc:{lyric:'[00:00]TEST A\n[00:04]TEST B'},tlyric:{lyric:'[00:00]测试甲\n[00:04]测试乙'}})
+  return ok({})
+}
+test('扫码授权只返回图片与本轮随机编号，歌单和登录结果都不暴露密钥',async()=>{
+  const store=box(),account=new NeteaseAccount(fake,store)
+  const challenge=await account.begin()
+  assert(!JSON.stringify(challenge).includes('mock-key'))
+  assert.equal(await account.poll(challenge.id),'connected')
+  assert.equal(await account.poll(challenge.id),'expired')
+  const lists=await account.playlists(1), page=await account.songs(lists.lists[0].id,1)
+  assert.equal(page.songs[0].origins[0].providerId,NETEASE_ID)
+  assert(!JSON.stringify([lists,page,account.state()]).includes('only-in-memory'))
+  assert.equal(store.load()?.cookie.MUSIC_U,'only-in-memory')
+  assert.equal(store.load()?.cookie.unrelated,undefined)
+  assert(new NeteaseAccount(fake,store).state().connected)
+  await account.logout()
+  assert(!account.state().connected && !store.load())
+  await assert.rejects(account.songs('1',1),/账号/)
+})
+test('二维码待扫码、待确认、过期和异常分开处理',async()=>{
+  for(const [code,status] of [[801,'waiting'],[802,'confirm'],[800,'expired']] as const){
+    const account=new NeteaseAccount(async(n,d,o)=>n==='login_qr_check'?ok({code}):fake(n,d,o),box())
+    assert.equal(await account.poll((await account.begin()).id),status)
+    assert.equal(account.state().connected,false)
+  }
+  const empty=new NeteaseAccount(async(n,d,o)=>n==='login_qr_check'?ok({code:803}):fake(n,d,o),box())
+  await assert.rejects(empty.poll((await empty.begin()).id),/授权/)
+})
+test('过时的扫码响应无法覆盖新请求或在取消后写入登录',async()=>{
+  let reply!:()=>void
+  const pending=new Promise<void>(r=>{reply=r})
+  const account=new NeteaseAccount(async(n,d,o)=>{if(n==='login_qr_check')await pending;return fake(n,d,o)},box())
+  const first=await account.begin()
+  const result=account.poll(first.id)
+  account.cancel(first.id); reply()
+  assert.equal(await result,'expired')
+  assert.equal(account.state().connected,false)
+})
+test('官网连接必须确认账号，持久状态只记会话模式',async()=>{
+  const store=box(), seen:string[]=[]
+  const account=new NeteaseAccount(async(n,d,o)=>{
+    assert.equal(o.website,true);seen.push(n)
+    return fake(n,d,o)
+  },store)
+  assert.equal((await account.useWebsite()).connected,true)
+  assert.deepEqual(store.load()?.cookie,{})
+  await account.playlists(1)
+  await account.logout()
+  assert.deepEqual(seen,['login_status','user_playlist'])
+  const anonymous=new NeteaseAccount(async()=>ok({data:{profile:null}}),store)
+  await assert.rejects(anonymous.useWebsite(),/扫码/)
+  assert(!anonymous.state().connected)
+})
+test('播放和下载各调对应接口，核验具体曲目、媒体类型、音质及下载权限',async()=>{
+  const account=new NeteaseAccount(fake,box(web))
+  const sources=new SourceRegistry({entries:[],resolveOrder:[]} as any,undefined,account)
+  sources.rebuild()
+  const play=await sources.resolveUrl(track,'flac')
+  const download=await sources.resolveUrl(track,'320k',{download:true})
+  assert.equal(play.quality,'128k')
+  assert.equal(new URL(play.url).pathname,'/play')
+  assert.equal(new URL(download.url).pathname,'/download')
+  assert.equal((await account.search('test',1)).songs[0].durationMs,40000)
+  assert.equal(parseSynced((await sources.getLyric(track))!)[0].translation,'测试甲')
+  for(const changes of [{code:403},{id:999},{url:null},{canDownload:false},{type:'ncm'},
+    {freeTrialInfo:{start:0,end:30000}},{url:'https://music.126.net.invalid/sample'},{url:'file:///x'},{url:'http://127.0.0.1/a'}]){
+    assert.throws(()=>grantedAudio({code:200,data:{...item('dl'),...changes}},'12345','download'),AccountError)
+  }
+})
+test('账号过期或试听不能退回未授权音乐源，也不能把播放地址拿来下载',async()=>{
+  let leaked=0
+  const service=new NeteaseAccount(async name=>name==='song_url_v1'?ok({data:[{...item('x'),freeTrialInfo:{}}]}):ok({code:301}),box(web))
+  const sources=new SourceRegistry({entries:[],resolveOrder:[]} as any,undefined,service)
+  sources.providers=[{id:'old',resolveUrl:async()=>{leaked++;return 'https://example.invalid'}} as any]
+  await assert.rejects(sources.resolveUrl(track,'128k'),/试听/)
+  await assert.rejects(sources.resolveUrl(track,'128k',{download:true}),/授权/)
+  assert(!service.state().connected)
+  await assert.rejects(sources.resolveUrl(track,'128k'),/授权/)
+  assert.equal(leaked,0)
+})
+test('时间轴允许微小差异，保留缺译行，中外双行不影响点击定位',()=>{
+  const raw=withTranslation('[00:01.00]TEST A\n[00:02.50]TEST B\n[00:04]TEST C','[00:01.25]测试甲\n[00:03.90]测试丙\n[00:06]错行')!
+  const parsed=parseSynced(raw)
+  assert.deepEqual(parsed.map(x=>x.translation),['测试甲',undefined,'测试丙'])
+  assert.deepEqual(displayLyrics(parsed,'zh').map(x=>x.text),['测试甲','TEST B','测试丙'])
+  assert.deepEqual(displayLyrics(parsed,'original').map(x=>x.text),['TEST A','TEST B','TEST C'])
+  assert.equal(displayLyrics(parsed,'both')[2].translation,'测试丙')
+  for(const mode of ['zh','both','original'] as const) assert.deepEqual(displayLyrics(parsed,mode).map(x=>x.timeMs),[1000,2500,4000])
+  assert.equal(parseSynced('[1.0]测试\n[1.0]TEST')[0].text,'TEST')
+  assert.equal(parseSynced('[01:00.10]中文\n[01:00.10]中文').length,1)
+  assert.equal(parseSynced('[offset:100]\n[00:01.000]T')[0].timeMs,900)
+  assert.equal(lyricText({rawLrc:'[1.0]one',translation:'[1.0]甲'}), '[00:01.000]one\n[00:01.000]甲')
+})
+test('同名不同歌手、专辑、现场版、时长冲突和多重匹配均不能补入酷我',()=>{
+  const hit=kuwoItem({MUSICRID:'MUSIC_88123',NAME:'Test',ARTIST:'QA',DURATION:40,ALBUM:'Signals'})!
+  assert.equal(exactVersion(track,[hit],'kw')?.songId,'88123')
+  for (const override of [{name:'Test (Live)'},{album:'Other'},{artist:'other'},{durationMs:55000}])assert.equal(exactVersion(track,[{...hit,...override}],'kw'),undefined)
+  assert.equal(exactVersion(track,[hit,{...hit,origins:[{...hit.origins[0],songId:'2'}]}],'kw'),undefined)
+  assert.equal(buildMusicInfo({...hit.origins[0],songId:'MUSIC_88123'},hit).songmid,'88123')
+  const kg={providerId:'a',platform:'kg',songId:'12345',hash:'a'.repeat(32),extra:{mfItem:{SQFileHash:'b'.repeat(32)}}}
+  assert.equal(buildMusicInfo(kg,hit,'flac').hash,'b'.repeat(32))
+  assert.equal(buildMusicInfo(kg,hit,'128k').hash,kg.hash)
+})
+test('星澜不同平台独立调度，首个慢请求不会阻止第二个平台起播',async()=>{
+  const calls:string[]=[]
+  const star:SourceProvider={id:'lx:pack-xinglan',name:'QA',kind:'lx-script',
+    caps:{platforms:['wy','tx','kw'],qualities:['flac','128k'],supportsSearch:false},
+    health:{status:'ok',okCount:0,failCount:0},resolveUrl:async o=>{
+      calls.push(o.platform)
+      if (o.platform==='wy')return new Promise(()=>{})
+      return 'http://127.0.0.1/qa'
+    }}
+  const item:Song={...track,origins:['wy','tx'].map(platform=>({platform,providerId:'qa',songId:'123'}))}
+  const options={hedgeMs:25,perAttemptMs:1000}
+  const groups=plan([star], item,['flac','128k'],options)
+  const t=Date.now()
+  const response=await runPlan(groups,options,Date.now()+1300)
+  assert.equal(response?.platform,'tx')
+  assert(Date.now()-t<750)
+  assert.deepEqual(calls,['wy','tx'])
+})
+
+test('上游拒绝 Promise 或曲目授权失效时注销，原始错误不得进入 UI',async()=>{
+  for(const mode of ['reject','row']) {
+    const saved=box(web)
+    const account = new NeteaseAccount(async()=>{
+      if(mode==='reject')throw {status:301,body:{code:301,message:'hidden'}}
+      return ok({data:[{id:12345,code:301}]})
+    },saved)
+    await assert.rejects(account.media(track.origins[0],'flac','play'),/连接账号/)
+    assert.equal(account.state().connected,false)
+    assert.equal(saved.load(),undefined)
+  }
+})
+test('账号曲目不把名称、歌手、编号外发给社区歌词和封面插件',async()=>{
+  const service=new NeteaseAccount(async()=>ok({lrc:{lyric:''}}),box(web))
+  let calls=0
+  const reg=new SourceRegistry({entries:[],resolveOrder:[]} as any,undefined,service)
+  reg.providers=[{id:'test',health:{status:'ok'},caps:{platforms:['wy'],metadataOnly:true},
+    getLyric:async()=>{calls++},getPic:async()=>{calls++}} as any,service.provider]
+  await reg.getLyric(track)
+  await reg.getPic(track)
+  assert.equal(calls,0)
+  assert.throws(()=>grantedAudio({data:{...item('x'),id:undefined}},'12345','play'),AccountError)
+})

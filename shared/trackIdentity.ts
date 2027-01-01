@@ -29,6 +29,7 @@ export function providerTrackId(platform: string, item: Record<string,unknown> |
 }
 
 export function platformId(origin: Identity) {
+  if (origin.platform === 'kw') return field(origin.songId).replace(/^MUSIC_/i,'')
   if (origin.platform !== 'wy' && origin.platform !== 'tx') return origin.songId
   return providerTrackId(origin.platform, record(origin.extra?.mfItem), origin.songId)
 }

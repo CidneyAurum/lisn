@@ -1,4 +1,6 @@
-import { SourceProvider, Song, SongOrigin, withTimeout } from './spi'
+import { interruptible, plan, resolveDeadline, runPlan, type ResolveOptions, type Resolution } from './playbackResolver'
+import type { PlaybackReport } from '../../../shared/playback'
+import { SourceProvider, Song, withTimeout } from './spi'
 import { GdProvider } from './gdapi'
 import { HttpGenericProvider, HttpSourceConfig } from './http-generic'
 import { LxSourceManager } from './lx-runner/manager'
@@ -10,14 +12,7 @@ export class ResolveError extends Error {
   constructor(msg: string, public code: 'all-failed' | 'manual-blocked' = 'all-failed') { super(msg) }
 }
 
-export interface ResolveResult {
-  url: string
-  providerId: string
-  platform: string
-  quality: string
-  crossPlatform?: boolean
-  note?: string
-}
+export type ResolveResult = Resolution
 
 export interface SearchPage {
   songs: Song[]
@@ -25,7 +20,7 @@ export interface SearchPage {
   page: number
 }
 
-const QUALITY_CHAIN: Record<string, string[]> = {
+export const QUALITY_CHAIN: Record<string, string[]> = {
   flac: ['flac', '320k', '128k'],
   '320k': ['320k', '128k'],
   '128k': ['128k', '320k']
@@ -58,9 +53,10 @@ function mergeSongs(target: Map<string, Song>, list: Song[]): number {
     const found = target.get(key)
     if (found) {
       for (const o of s.origins) {
-        if (!found.origins.some(x => x.platform === o.platform && x.songId === o.songId)) found.origins.push(o)
+        if (!found.origins.some(x => x.providerId === o.providerId && x.platform === o.platform && x.songId === o.songId)) found.origins.push(o)
       }
       if (!found.album && s.album) found.album = s.album
+      if (!found.durationMs && s.durationMs) found.durationMs = s.durationMs
       if (!found.picUrl && s.picUrl) found.picUrl = s.picUrl
     } else {
       target.set(key, { ...s, key, origins: [...s.origins] })
@@ -100,6 +96,10 @@ export class SourceRegistry {
       const ia = order.indexOf(a.id); const ib = order.indexOf(b.id)
       return (ia === -1 ? 9999 : ia) - (ib === -1 ? 9999 : ib)
     })
+    for (const p of list) {
+      const previous = this.providers.find(old => old.id === p.id)
+      if (previous) p.health = previous.health
+    }
     this.providers = list
     this.picCache.clear()
     this.lyricCache.clear()
@@ -127,62 +127,50 @@ export class SourceRegistry {
     return { songs, hasMore, page }
   }
 
-  private async tryProvider(
-    p: SourceProvider, song: Song, chain: string[], errBox: { err?: unknown }
-  ): Promise<ResolveResult | null> {
-    const origins = song.origins.filter(o => p.caps.platforms.includes(o.platform as any))
-    if (!origins.length) return null
-    for (const q of chain) {
-      if (!p.caps.qualities.includes(q)) continue
-      for (const o of origins) {
-        try {
-          const url = await withTimeout(p.resolveUrl(o, q), 15000)
-          return { url, providerId: p.id, platform: o.platform, quality: q }
-        } catch (e) { errBox.err = e }
-      }
+  reportPlayback(report: PlaybackReport): void {
+    const health = this.providers.find(p => p.id === report.providerId)?.health
+    if (!health) return
+    if (report.status === 'playing') {
+      health.lastPlaybackOk = Date.now()
+      health.playbackOk = (health.playbackOk ?? 0) + 1
+    } else {
+      health.lastPlaybackFailure = Date.now()
+      health.lastPlaybackFailureKind = report.kind
+      health.playbackFailures = (health.playbackFailures ?? 0) + 1
     }
-    return null
   }
 
-  async resolveUrl(song: Song, quality: string, opts?: { pinnedProviderId?: string | null }): Promise<ResolveResult> {
+  async resolveUrl(song: Song, quality: string, opts: ResolveOptions = {}): Promise<ResolveResult> {
     const chain = QUALITY_CHAIN[quality] ?? ['320k', '128k']
-    const errBox: { err?: unknown } = {}
-    const errMsg = () => (errBox.err instanceof Error ? errBox.err.message : errBox.err ? String(errBox.err) : '')
-
-    if (this.mode === 'manual' && opts?.pinnedProviderId) {
-      const p = this.providers.find(x => x.id === opts.pinnedProviderId)
-      if (!p) throw new ResolveError('指定音源不存在或未加载', 'manual-blocked')
-      const r = await this.tryProvider(p, song, chain, errBox)
-      if (r) return r
-      throw new ResolveError('锁定音源解析失败：' + errMsg(), 'manual-blocked')
+    const deadline = resolveDeadline(opts)
+    const available = this.providers
+    const groups = plan(available, song, chain, opts)
+    const candidates = groups.length
+    const result = await runPlan(groups, opts, deadline)
+    if (result) {
+      if (candidates > 1 && !opts.pinnedProviderId && opts.preferReliable !== false) result.hasAlternative = true
+      return result
     }
-
-    for (const p of this.providers) {
-      if (p.health.status === 'disabled' || !p.resolveUrl) continue
-      const r = await this.tryProvider(p, song, chain, errBox)
-      if (r) return r
-    }
-
-    // 跨平台兜底:本曲所属平台无可用源(如 Q音 tx)时,
-    // 按「歌名+歌手」在 GD 搜索同曲,用其它平台的等价音源播放
-    try {
-      const gd = this.providers.find(x => x.id === 'gd')
-      if (gd?.search) {
-        const hits = await withTimeout(gd.search(song.name.trim() + ' ' + song.artist.trim(), 1), 12000)
-        const norm = (s: string) => s.toLowerCase().replace(/[\s()（）\[\]【】·\-—_,.、!！?？'"“”]/g, '')
-        const wantName = norm(song.name)
-        const wantArtist = norm(song.artist.split(/[/、,&]/)[0] ?? '')
-        const hit = hits.find(h => norm(h.name) === wantName && norm(h.artist).includes(wantArtist.slice(0, 4)))
-          ?? hits.find(h => norm(h.name) === wantName)
-          ?? hits.find(h => norm(h.name).includes(wantName) || wantName.includes(norm(h.name)))
-        if (hit) {
-          const r = await this.tryProvider(gd, hit, chain, errBox)
-          if (r) return { ...r, crossPlatform: true, note: '跨平台音源(' + hit.origins[0]?.platform + ')' }
-        }
+    if (opts.standby) throw new ResolveError('无备用候选')
+    if (opts.pinnedProviderId) throw new ResolveError('锁定音源解析失败', 'manual-blocked')
+    opts.signal?.throwIfAborted()
+    // 兼容旧歌单，只匹配同名、同主唱且时长相近的版本，不能用同名翻唱顶替。
+    const gd = available.find(p => p.id === 'gd' && p.health.status !== 'disabled')
+    if (gd?.search && !opts.excludeProviders?.includes(gd.id) && song.artist && song.artist !== '未知歌手' && Date.now() < deadline) {
+      const time = AbortSignal.timeout(Math.max(1, deadline - Date.now()))
+      const signal = opts.signal ? AbortSignal.any([opts.signal, time]) : time
+      const hits = await interruptible(signal, () => gd.search!(song.name.trim() + ' ' + song.artist.trim(), 1))
+        .catch(() => [] as Song[])
+      opts.signal?.throwIfAborted()
+      const artist = (s: Song) => normText(s.artist.split(/[/、,&]|feat\.?/i)[0])
+      const hit = hits.find(h => normText(h.name) === normText(song.name) && artist(h) === artist(song) &&
+        (!h.durationMs || !song.durationMs || Math.abs(h.durationMs - song.durationMs) <= 4000))
+      if (hit) {
+        const r = await runPlan(plan([gd], hit, chain, opts), opts, deadline)
+        if (r) return { ...r, crossPlatform: true, note: '同曲匹配' }
       }
-    } catch { /* ignore */ }
-
-    throw new ResolveError('所有音源均无法解析' + (errMsg() ? '：' + errMsg() : ''), 'all-failed')
+    }
+    throw new ResolveError(Date.now() >= deadline ? '解析超时' : '所有音源均无法解析')
   }
 
   async getPic(song: Song): Promise<string | undefined> {

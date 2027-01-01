@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { App } from './App'
 import { OverlayApp } from './OverlayApp'
 import './styles/glass.css'
+import './styles/listening.css'
 
 // 桌面歌词悬浮窗模式:主进程以 hash=overlay 加载同一渲染包
 const isOverlay = window.location.hash.includes('overlay')

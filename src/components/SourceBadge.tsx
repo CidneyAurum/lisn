@@ -1,4 +1,5 @@
 const PLATFORM_LABEL: Record<string, string> = {
+  qs: '汽水', bili: 'B站', qianqian: '千千', streetvoice: '街声', '1ting':'一听', hwmusic:'华为',
   wy: '网易云', kw: '酷我', tx: 'QQ音乐', kg: '酷狗', mg: '咪咕'
 }
 

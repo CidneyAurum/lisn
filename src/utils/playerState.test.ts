@@ -28,10 +28,16 @@ class FakeAudio extends EventTarget {
   error: { code: number; message: string } | null = null
   playCalls = 0
   nextPlay: Promise<void> | null = null
+  autoMetadata = true
   private source = ''
   readonly listeners = new Map<string, Set<EventListenerOrEventListenerObject>>()
   get src(): string { return this.source }
-  set src(value: string) { this.source = value; this.currentTime = 0; this.error = null; this.paused = true }
+  set src(value: string) {
+    this.source = value; this.currentTime = 0; this.error = null; this.paused = true
+    if (value && this.autoMetadata) queueMicrotask(() => {
+      if (this.source === value && !this.error) this.dispatchEvent(new Event('loadedmetadata'))
+    })
+  }
   async play(): Promise<void> {
     this.playCalls++
     const pending = this.nextPlay
@@ -82,6 +88,8 @@ before(async () => {
 
 beforeEach(() => {
   useStore.getState().pause()
+  audio.autoMetadata = true
+  audio.duration = 180
   audio.src = ''
   audio.playCalls = 0
   audio.nextPlay = null
@@ -103,6 +111,101 @@ beforeEach(() => {
 })
 
 after(() => { useStore.getState().pause(); mock.timers.reset() })
+
+test('首次播放未完成便遇到格式错误，换候选，保留当前歌曲和队列', async () => {
+  let attempts = 0
+  api.resolve = async () => ({ ...stream('take-' + ++attempts), providerId: 'p' + attempts })
+  const first = deferred<void>()
+  audio.nextPlay = first.promise
+  const queue = [song('bad-start'), song('next')]
+  const task = useStore.getState().play(queue[0], queue)
+  await settle()
+  audio.error = { code: 4, message: 'Format error' }
+  audio.dispatchEvent(new Event('error'))
+  first.reject(new DOMException('Format error', 'NotSupportedError'))
+  await task
+  assert.equal(attempts, 2)
+  assert.equal(audio.src, 'stream:take-2')
+  assert.equal(useStore.getState().playing, true)
+  assert.equal(useStore.getState().queue, queue)
+  assert.equal(useStore.getState().error, null)
+})
+
+test('145 秒处的时间戳错误不会反复重播同一份文件或擅自跳歌', async () => {
+  let calls = 0
+  api.resolve = async () => { calls++; return stream('broken') }
+  await useStore.getState().play(song('first'), [song('first'), song('next')])
+  audio.currentTime = 145.6
+  audio.dispatchEvent(new Event('timeupdate'))
+  audio.error = { code: 4, message: 'FFmpegDemuxer: PTS is not defined' }
+  audio.dispatchEvent(new Event('error'))
+  await settle()
+  audio.dispatchEvent(new Event('loadedmetadata'))
+  await settle()
+  assert.ok(calls <= 2)
+  assert.equal(audio.playCalls, 1)
+  assert.equal(useStore.getState().queueIdx, 0)
+  assert.equal(useStore.getState().loading, false)
+  assert.ok(useStore.getState().error)
+})
+
+test('暂停时选择音质保留时间点和暂停意图', async () => {
+  await useStore.getState().play(song('paused'))
+  audio.currentTime = 36
+  audio.dispatchEvent(new Event('timeupdate'))
+  useStore.getState().pause()
+  useStore.getState().setQuality('flac')
+  await settle()
+  assert.equal(useStore.getState().playing, false)
+  assert.equal(audio.playCalls, 1)
+  audio.autoMetadata = false
+  const play = useStore.getState().togglePlay()
+  await settle()
+  audio.dispatchEvent(new Event('loadedmetadata'))
+  await play
+  assert.equal(audio.currentTime, 36)
+})
+
+test('过期地址刷新一次后，仍不可用则排除并保持当前歌曲', async () => {
+  let calls = 0
+  const excludes: number[] = []
+  api.resolve = async (_item, _quality, _pin, request) => {
+    excludes.push(request?.exclude.length ?? -1)
+    calls++
+    return stream('expired')
+  }
+  api.streamFailure = async () => 'network'
+  try {
+    await useStore.getState().play(song('expired'))
+    for (let i = 0; i < 2; i++) {
+      audio.error = {code: 4, message:'format error on 403'}
+      audio.dispatchEvent(new Event('error'))
+      await settle()
+      await settle()
+    }
+    assert.deepEqual(excludes, [0, 0, 1])
+    assert.equal(calls, 3)
+    assert.equal(useStore.getState().stage, 'failed')
+    assert.equal(useStore.getState().playbackError, 'network')
+    assert.equal(useStore.getState().queueIdx, 0)
+  } finally { delete api.streamFailure }
+})
+
+test('连续推进才计入最近播放，清空历史不清除队列', async () => {
+  const song1 = song('history-track')
+  const state = useStore.getState()
+  state.clearRecent()
+  await state.play(song1)
+  assert.equal(useStore.getState().recent.length, 0)
+  audio.currentTime = 120
+  audio.dispatchEvent(new Event('timeupdate'))
+  assert.equal(useStore.getState().recent.length, 0)
+  audio.currentTime = 121.1
+  audio.dispatchEvent(new Event('timeupdate'))
+  assert.equal(useStore.getState().recent[0]?.key, song1.key)
+  state.clearRecent()
+  assert.equal(useStore.getState().queue[0].key, song1.key)
+})
 
 test('shuffle reaches every other entry and never falls back to the next track', () => {
   assert.deepEqual([0, 0.25, 0.5, 0.999].map(value => queueIndex(5, 2, 1, true, () => value)), [0, 1, 3, 4])
@@ -156,7 +259,7 @@ test('metadata waits release their listeners when cancelled or timed out', async
   assert.equal(target.listeners.get('error')?.size, 0)
   const timed = waitForMetadata(target as unknown as HTMLAudioElement, new AbortController().signal, 100)
   mock.timers.tick(100)
-  assert.equal(await timed, true)
+  assert.equal(await timed, false)
   assert.equal(target.listeners.get('loadedmetadata')?.size, 0)
 })
 
@@ -372,6 +475,7 @@ test('switching tracks cancels a recovery waiting for metadata', async () => {
   await useStore.getState().play(song('first'))
   audio.currentTime = 40
   audio.dispatchEvent(new Event('timeupdate'))
+  audio.autoMetadata = false
   mock.timers.tick(4100)
   api.resolve = async item => stream(item.key === 'first' ? 'recovery' : item.key)
   audio.error = { code: 2, message: 'test disconnect' }
@@ -379,6 +483,7 @@ test('switching tracks cancels a recovery waiting for metadata', async () => {
   await settle()
   assert.equal(audio.src, 'stream:recovery')
   assert.equal(audio.listeners.get('loadedmetadata')?.size, 1)
+  audio.autoMetadata = true
   await useStore.getState().play(song('latest'))
   audio.dispatchEvent(new Event('loadedmetadata'))
   await settle()
@@ -392,6 +497,7 @@ test('a paused recovery releases metadata listeners without playing after their 
   await useStore.getState().play(song('first'))
   audio.currentTime = 40
   audio.dispatchEvent(new Event('timeupdate'))
+  audio.autoMetadata = false
   mock.timers.tick(4100)
   audio.error = { code: 2, message: 'test disconnect' }
   audio.dispatchEvent(new Event('error'))
@@ -467,4 +573,61 @@ test('an obsolete cover response does not create an irrelevant state update', as
   assert.equal(updates, 0)
   assert.equal(useStore.getState().results, latest)
   off()
+})
+
+test('长曲返回可解码的短提示时不调用 play，保留队列且不再选择该来源的低音质', async () => {
+  const track = { ...song('expected-long'), durationMs: 186000 }
+  const queue = [track, song('after')]
+  const reports: string[] = []
+  let calls = 0
+  api.playbackReport = report => { reports.push(report.status + '/' + report.kind) }
+  api.resolve = async (_song,_quality,_pin,opts) => {
+    calls++
+    if (calls === 1) { audio.duration=6.2; return {...stream('notice'),providerId:'broken'} }
+    assert.deepEqual(opts?.excludeProviders, ['broken'])
+    assert.deepEqual(opts?.resources, ['notice'])
+    audio.duration=186
+    return {...stream('correct'),providerId:'authorized'}
+  }
+  try {
+    await useStore.getState().play(track,queue)
+    assert.equal(calls,2)
+    assert.equal(audio.playCalls,1)
+    assert.equal(audio.src,'stream:correct')
+    assert.deepEqual(reports,['failed/notice'])
+    assert.equal(useStore.getState().queue,queue)
+    assert.equal(useStore.getState().queueIdx,0)
+  } finally { delete api.playbackReport }
+})
+
+test('提示音无替代时不出声不跳歌，明确说明授权或内容问题', async () => {
+  audio.duration=6
+  const track={...song('warning-only'),durationMs:210000}
+  await useStore.getState().play(track,[track,song('untouched')])
+  assert.equal(useStore.getState().playbackError,'notice')
+  assert.equal(useStore.getState().current?.key,track.key)
+  assert.equal(useStore.getState().playing,false)
+  assert.equal(audio.playCalls,0)
+  assert.equal(useStore.getState().recent.some(s=>s.key===track.key),false)
+})
+
+test('六秒的正常作品和缺少标注的短曲不会单凭时长被淘汰', async () => {
+  audio.duration=6
+  await useStore.getState().play({...song('short-valid'),durationMs:6050})
+  await useStore.getState().play(song('short-unknown'))
+  await useStore.getState().play({...song('local:example.mp3'),durationMs:180000})
+  assert.equal(audio.playCalls,3)
+})
+
+test('首轮元数据校验可以暂停，迟到的六秒提示不能恢复播放或触发换源', async () => {
+  audio.autoMetadata=false
+  audio.duration=6
+  const pending=useStore.getState().play({...song('cancel-meta'),durationMs:180000})
+  await settle()
+  useStore.getState().pause()
+  audio.dispatchEvent(new Event('loadedmetadata'))
+  await pending
+  assert.equal(audio.playCalls,0)
+  assert.equal(useStore.getState().stage,'paused')
+  assert.equal(audio.listeners.get('loadedmetadata')?.size,0)
 })

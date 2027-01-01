@@ -1,3 +1,4 @@
+import { networkSignal } from './playbackResolver'
 import { SourceProvider, SongOrigin, SourceHealth, Platform, UA, markOk, markFail, withTimeout } from './spi'
 
 /**
@@ -9,7 +10,7 @@ export interface HttpSourceConfig {
   id: string
   name: string
   urlTemplate: string                       // https://host/url/{source}/{songId}/{quality}
-  headers?: Record<string, string>          // 如 { 'X-Request-Key': 'share-v3' }
+  headers?: Record<string, string> // 仅使用当前模板显式配置的请求头
   jsonPath?: string                         // 默认 'url'，支持 'a.b.c'
   platforms: Platform[]
   qualities?: string[]
@@ -42,7 +43,7 @@ export class HttpGenericProvider implements SourceProvider {
     const t0 = Date.now()
     const res = await withTimeout(fetch(url, {
       headers: { 'User-Agent': UA, ...(this.config.headers ?? {}) },
-      signal: AbortSignal.timeout(15000)
+      signal: networkSignal(AbortSignal.timeout(15000))
     }), 15000)
     const text = await res.text()
     if (!res.ok) { markFail(this, 'HTTP ' + res.status); throw new Error('HTTP ' + res.status) }

@@ -1,4 +1,6 @@
 import vm from 'node:vm'
+import { networkSignal } from '../playbackResolver'
+import { ScriptLifetime } from '../scriptSlots'
 import crypto from 'node:crypto'
 import zlib from 'node:zlib'
 import { UA } from '../spi'
@@ -42,6 +44,8 @@ export interface LxInitedSource {
 }
 
 export class LxScriptHost {
+  private lifetime = new ScriptLifetime()
+  dispose(): void { this.lifetime.dispose() }
   requestHandler: ((payload: { source: string; action: string; info: { type: string; musicInfo: any } }) => Promise<any>) | null = null
   inited = false
   sources: Record<string, LxInitedSource> = {}
@@ -97,12 +101,12 @@ export class LxScriptHost {
         method: options?.method ?? 'GET',
         headers,
         body: (options?.method ?? 'GET').toUpperCase() === 'GET' ? undefined : body,
-        signal: ac.signal,
+        signal: networkSignal(AbortSignal.any([ac.signal, self.lifetime.signal])),
         redirect: 'follow'
       })
         .then(async (res) => {
-          clearTimeout(timer)
           const text = await res.text()
+          clearTimeout(timer)
           const hdrs: Record<string, string> = {}
           res.headers.forEach((v, k) => { hdrs[k] = v })
           callback(null, autoParseBody({ statusCode: res.status, headers: hdrs, body: text }))
@@ -114,13 +118,10 @@ export class LxScriptHost {
       return () => ac.abort(new Error('cancelled'))
     }
 
-    const con = (...args: any[]) => console.log(tag, ...args.map(a => (typeof a === 'object' ? JSON.stringify(a)?.slice(0, 300) : String(a))))
-    const sandboxConsole = {
-      log: con, info: con, debug: con,
-      warn: (...a: any[]) => console.warn(tag, ...a.map(String)),
-      error: (...a: any[]) => console.error(tag, ...a.map(a2 => (a2 instanceof Error ? a2.message : String(a2)))),
-      group: con, groupCollapsed: con, groupEnd: () => {}
-    }
+    // 远程脚本可能输出完整地址或请求头，不转发脚本日志。
+    const quiet = () => {}
+    const sandboxConsole = { log: quiet, info: quiet, debug: quiet, warn: quiet, error: quiet,
+      group: quiet, groupCollapsed: quiet, groupEnd: quiet }
 
     const lx = {
       EVENT_NAMES,
@@ -132,7 +133,7 @@ export class LxScriptHost {
       },
       send: (name: string, data: any) => {
         if (name === EVENT_NAMES.inited) self.handleInited(data)
-        else if (name === EVENT_NAMES.updateAlert) console.log(tag, 'updateAlert:', data?.description ?? '')
+        else if (name === EVENT_NAMES.updateAlert) console.log(tag, 'updateAlert')
       },
       request: lxRequest,
       utils: {
@@ -178,15 +179,15 @@ export class LxScriptHost {
 
     const sandbox: any = {
       lx, console: sandboxConsole,
-      setTimeout, clearTimeout, setInterval, clearInterval,
+      ...this.lifetime.bindings,
       Buffer, URL, URLSearchParams, TextEncoder, TextDecoder,
       fetch: (input: any, init?: any) => {
-        const p = fetch(input, init)
+        const p = fetch(input, { ...init, signal: networkSignal(AbortSignal.any([self.lifetime.signal, ...(init?.signal ? [init.signal] : [])])) })
         // 脚本可能不 await 直接调用：预挂吞错 catch，避免未处理 rejection 击穿宿主
         p.catch(() => {})
         return p
       }
     }
-    return vm.createContext(sandbox)
+    return vm.createContext(sandbox, { codeGeneration: { strings: false, wasm: false } })
   }
 }

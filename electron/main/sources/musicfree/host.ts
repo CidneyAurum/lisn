@@ -1,3 +1,5 @@
+import { networkSignal } from '../playbackResolver'
+import { ScriptLifetime } from '../scriptSlots'
 import vm from 'node:vm'
 import { UA } from '../spi'
 import { withTimeout } from '../spi'
@@ -20,7 +22,7 @@ interface AxiosConfig {
 }
 interface AxiosResp { data: any; status: number; statusText: string; headers: Record<string, string> }
 
-async function axiosRequest(config: AxiosConfig): Promise<AxiosResp> {
+async function axiosRequest(config: AxiosConfig, lifetime: AbortSignal): Promise<AxiosResp> {
   let url = config.url
   if (config.params && Object.keys(config.params).length) {
     const sp = new URLSearchParams()
@@ -36,7 +38,8 @@ async function axiosRequest(config: AxiosConfig): Promise<AxiosResp> {
       if (!headers['Content-Type'] && !headers['content-type']) headers['Content-Type'] = 'application/json'
     }
   }
-  const res = await withTimeout(fetch(url, { method: (config.method ?? 'get').toUpperCase(), headers, body, redirect: 'follow' }), config.timeout ?? 15000)
+  const res = await withTimeout(fetch(url, { method: (config.method ?? 'get').toUpperCase(), headers, body, redirect: 'follow',
+    signal: networkSignal(AbortSignal.any([lifetime, AbortSignal.timeout(config.timeout ?? 15000)])) }), config.timeout ?? 15000)
   const hdrs: Record<string, string> = {}
   res.headers.forEach((v, k) => { hdrs[k] = v })
   let data: any
@@ -47,13 +50,14 @@ async function axiosRequest(config: AxiosConfig): Promise<AxiosResp> {
   return { data, status: res.status, statusText: res.statusText, headers: hdrs }
 }
 
-function makeAxios() {
+function makeAxios(lifetime: AbortSignal) {
+  const request = (config: AxiosConfig) => axiosRequest(config, lifetime)
   const inst: any = (config: AxiosConfig | string, maybeCfg?: AxiosConfig) => {
-    if (typeof config === 'string') return axiosRequest({ ...(maybeCfg ?? {}), url: config })
-    return axiosRequest(config)
+    if (typeof config === 'string') return request({ ...(maybeCfg ?? {}), url: config })
+    return request(config)
   }
-  inst.get = (url: string, cfg?: AxiosConfig) => axiosRequest({ ...(cfg ?? {}), url, method: 'get' })
-  inst.post = (url: string, data: any, cfg?: AxiosConfig) => axiosRequest({ ...(cfg ?? {}), url, data, method: 'post' })
+  inst.get = (url: string, cfg?: AxiosConfig) => request({ ...(cfg ?? {}), url, method: 'get' })
+  inst.post = (url: string, data: any, cfg?: AxiosConfig) => request({ ...(cfg ?? {}), url, data, method: 'post' })
   inst.default = inst
   return inst
 }
@@ -153,6 +157,8 @@ export interface MusicFreePlugin {
 }
 
 export class MusicFreeHost {
+  private lifetime = new ScriptLifetime()
+  dispose(): void { this.lifetime.dispose() }
   plugin: MusicFreePlugin | null = null
   err: string | null = null
 
@@ -162,7 +168,7 @@ export class MusicFreeHost {
     const self = this
     const requireShim = (name: string): any => {
       switch (name) {
-        case 'axios': return makeAxios()
+        case 'axios': return makeAxios(self.lifetime.signal)
         case 'he': return makeHe()
         case 'crypto-js': return makeCryptoJs()
         case 'cheerio': return makeCheerio()
@@ -175,20 +181,28 @@ export class MusicFreeHost {
     const sandbox: any = {
       module: { exports: {} as any },
       exports: {},
+      env: Object.freeze({ getUserVariables: () => ({}), capabilities: Object.freeze({}) }),
+      atob: (v: string) => Buffer.from(v, 'base64').toString('binary'),
+      btoa: (v: string) => Buffer.from(v, 'binary').toString('base64'),
       require: requireShim,
-      console: {
-        log: (...a: any[]) => console.log('[mf:' + self.meta.id + ']', ...a.map(x => (typeof x === 'object' ? JSON.stringify(x)?.slice(0, 200) : String(x)))),
-        warn: (...a: any[]) => console.warn('[mf:' + self.meta.id + ']', ...a.map(String)),
-        error: (...a: any[]) => console.error('[mf:' + self.meta.id + ']', ...a.map(String))
-      },
-      setTimeout, clearTimeout, setInterval, clearInterval,
+      console: { log: () => {}, warn: () => {}, error: () => {}, info: () => {}, debug: () => {} },
+      ...this.lifetime.bindings,
       Buffer, URL, URLSearchParams, TextEncoder, TextDecoder,
-      fetch: (input: any, init?: any) => { const p = fetch(input, init); p.catch(() => {}); return p }
+      fetch: (input: any, init?: any) => {
+        const p = fetch(input, { ...init, signal: networkSignal(AbortSignal.any([self.lifetime.signal, ...(init?.signal ? [init.signal] : [])])) })
+        p.catch(() => {})
+        return p
+      }
     }
-    const ctx = vm.createContext(sandbox)
+    sandbox.exports = sandbox.module.exports
+    const ctx = vm.createContext(sandbox, { codeGeneration: { strings: false, wasm: false } })
     vm.runInContext(code, ctx, { filename: 'musicfree-' + self.meta.id + '.js', timeout: 10000 })
     this.plugin = sandbox.module.exports ?? null
-    if (!this.plugin?.platform) { this.err = '插件未导出 platform'; this.plugin = null }
+    if (!this.plugin?.platform || typeof this.plugin.search !== 'function' || typeof this.plugin.getMediaSource !== 'function') {
+      this.err = '插件未提供平台、搜索或取流接口'
+      this.plugin = null
+      throw new Error(this.err)
+    }
   }
 
   /** 搜索 → 统一 Song（origin.platform 由调用方指定，如 kw） */

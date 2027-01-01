@@ -1,6 +1,8 @@
 import { Play, Download, Music4, Plus, Check, X, ListMusic } from 'lucide-react'
 import { memo, useEffect, useRef, useState, type MutableRefObject } from 'react'
 import type { Song } from '../types'
+import { SourceBadge } from './SourceBadge'
+import { LikeButton } from './LikeButton'
 import { useStore } from '../stores/store'
 import { motion, AnimatePresence } from 'framer-motion'
 
@@ -128,22 +130,22 @@ const SongRow = memo(function SongRow({ song, index, queueRef, quality, onAdd }:
             </div>
             <div className="song-album">{song.album || '—'}</div>
             <div className="row" style={{ gap: 5, flexWrap: 'wrap' }}>
-              {song.origins.slice(0, 4).map(o => (
-                <span key={o.providerId + ':' + o.platform + ':' + o.songId} className={'src-badge plat-' + o.platform}>
-                  {o.platform}
-                </span>
-              ))}
+              {song.key.startsWith('local:') ? <span className="src-badge">本地</span> :
+                [...new Set(song.origins.map(o => o.platform))].slice(0, 2).map(platform =>
+                  <SourceBadge key={platform} platform={platform} />
+                )}
             </div>
             <div className="song-actions">
+              <LikeButton song={song} />
               <button className="icon-btn accent" title="播放" onClick={play}>
                 <Play size={15} fill="currentColor" />
               </button>
               <button className="icon-btn accent" title="加入歌单" onClick={e => { e.stopPropagation(); onAdd(song) }}>
                 <Plus size={15} />
               </button>
-              <button className="icon-btn accent" title={'下载 ' + quality.toUpperCase()} onClick={() => void download()}>
+              {!song.key.startsWith('local:') && <button className="icon-btn accent" title={'下载 ' + quality.toUpperCase()} onClick={() => void download()}>
                 <Download size={15} />
-              </button>
+              </button>}
             </div>
           </div>
   )

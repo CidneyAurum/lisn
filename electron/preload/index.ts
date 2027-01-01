@@ -23,9 +23,13 @@ const overlayControls = {
 }
 
 const api = {
+  devFixture: process.argv.includes('--lisn-devtools-fixture'),
   search: (keyword: string, page?: number) => ipcRenderer.invoke('search:aggregate', keyword, page),
-  resolve: (song: unknown, quality: string, pinnedProviderId?: string | null) =>
-    ipcRenderer.invoke('media:resolve', { song, quality, pinnedProviderId }),
+  resolve: (song: unknown, quality: string, pinnedProviderId?: string | null, options?: unknown) =>
+    ipcRenderer.invoke('media:resolve', { song, quality, pinnedProviderId, options }),
+  cancelResolve: (id: string) => ipcRenderer.send('media:cancel', id),
+  streamFailure: (url: string) => ipcRenderer.invoke('media:failure', url),
+  playbackReport: (report: unknown) => ipcRenderer.send('media:report', report),
   pic: (song: unknown) => ipcRenderer.invoke('media:pic', song),
   lyric: (song: unknown) => ipcRenderer.invoke('media:lyric', song),
 
@@ -48,10 +52,11 @@ const api = {
   rollbackSource: (id: string) => ipcRenderer.invoke('sources:rollback', id),
   addScriptSource: (name: string, url: string) => ipcRenderer.invoke('sources:addScript', { name, url }),
   addHttpSource: (config: unknown) => ipcRenderer.invoke('sources:addHttp', config),
-  setMode: (mode: 'auto' | 'manual') => ipcRenderer.invoke('sources:setMode', mode),
+  setMode: (mode: 'auto' | 'manual', id?: string | null) => ipcRenderer.invoke('sources:setMode', mode, id),
 
   // 自建歌单
   plList: () => ipcRenderer.invoke('pl:list'),
+  toggleLike: (song: unknown) => ipcRenderer.invoke('pl:like', song),
   plCreate: (name: string) => ipcRenderer.invoke('pl:create', name),
   plDelete: (id: string) => ipcRenderer.invoke('pl:delete', id),
   plExport: (id: string) => ipcRenderer.invoke('pl:export', id) as Promise<string | null>,

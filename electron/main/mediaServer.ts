@@ -1,19 +1,28 @@
 import http from 'node:http'
+import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import { UA } from './sources/spi'
+import { noticeResponse, type MediaIdentity } from '../../shared/mediaValidation'
 
 export interface MediaServerOptions {
+  onDiagnostic?: (message: string) => void
   headerTimeoutMs?: number
   stallTimeoutMs?: number
   maxAttempts?: number
   retryDelayMs?: number
 }
 
-interface StreamCtx {
-  songJson?: string
-  quality?: string
-  pinned?: string | null
+interface MediaTicket extends MediaIdentity {
+  target: string
+  local: boolean
+  id: string
+  lastUse: number
+  total?: number
+  validator?: string
+  mime?: string
+  failure?: 'network' | 'format' | 'notice'
 }
+class InvalidMedia extends Error {}
 
 interface ByteRange { start?: number; end?: number; suffix?: number }
 interface ContentRange { start: number; end: number; total?: number }
@@ -39,18 +48,6 @@ function parseContentRange(value: string | null): ContentRange | null {
 
 function abortReason(signal: AbortSignal): Error {
   return signal.reason instanceof Error ? signal.reason : new Error('stream cancelled')
-}
-
-/** Observe cancellation even when a resolver cannot cancel its underlying work. */
-function abortable<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const onAbort = () => reject(abortReason(signal))
-    if (signal.aborted) onAbort()
-    else signal.addEventListener('abort', onAbort, { once: true })
-    work.then(value => { signal.removeEventListener('abort', onAbort); resolve(value) }, error => {
-      signal.removeEventListener('abort', onAbort); reject(error)
-    })
-  })
 }
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
@@ -79,7 +76,7 @@ function waitForDrain(res: http.ServerResponse, signal: AbortSignal): Promise<vo
 }
 
 /** 按上游域名给出合理 Referer(部分 CDN 校验来源) */
-function refererFor(url: string): string {
+function refererFor(url: string): string | undefined {
   try {
     const h = new URL(url).hostname
     if (h.includes('126.net') || h.includes('163.com')) return 'https://music.163.com/'
@@ -87,8 +84,8 @@ function refererFor(url: string): string {
     if (h.includes('kuwo')) return 'https://www.kuwo.cn/'
     if (h.includes('kugou')) return 'https://www.kugou.com/'
     if (h.includes('migu')) return 'https://music.migu.cn/'
-    return 'https://music.163.com/'
-  } catch { return 'https://music.163.com/' }
+    return undefined
+  } catch { return undefined }
 }
 
 export class MediaServer {
@@ -96,11 +93,10 @@ export class MediaServer {
   private clients = new Set<AbortController>()
   private readonly options: Required<MediaServerOptions>
   port = 0
-  /** 上游反复失败时用于重新解析新地址(由 index.ts 注入 registry) */
-  freshUrlProvider: ((songJson: string, quality: string, pinned: string | null) => Promise<string | null>) | null = null
+  private tickets = new Map<string, MediaTicket>()
 
   constructor(options: MediaServerOptions = {}) {
-    this.options = { headerTimeoutMs: 20_000, stallTimeoutMs: 30_000, maxAttempts: 5, retryDelayMs: 300, ...options }
+    this.options = { onDiagnostic: () => {}, headerTimeoutMs: 3800, stallTimeoutMs: 6500, maxAttempts: 2, retryDelayMs: 150, ...options }
   }
 
   async start(): Promise<void> {
@@ -121,37 +117,42 @@ export class MediaServer {
     })
   }
 
-  /** 生成代理流地址;携带歌曲上下文以便上游故障时自动换源重连 */
-  streamUrlFor(target: string, ctx?: StreamCtx): string {
-    let url = 'http://127.0.0.1:' + this.port + '/stream?u=' + Buffer.from(target, 'utf-8').toString('base64url')
-    if (ctx?.songJson) {
-      url += '&k=' + Buffer.from(ctx.songJson, 'utf-8').toString('base64url')
-      url += '&q=' + encodeURIComponent(ctx.quality ?? '320k')
-      if (ctx.pinned) url += '&p=' + encodeURIComponent(ctx.pinned)
-    }
-    return url
+  // 只接受本进程签发的临时地址，不把上游 URL、文件路径或歌单拼进本地请求。
+  private issue(target: string, local: boolean, requestId?: string, media?: MediaIdentity): string {
+    const now = Date.now()
+    for (const [k, t] of this.tickets) if (now - t.lastUse > 12 * 3600_000) this.tickets.delete(k)
+    while (this.tickets.size >= 64) this.tickets.delete(this.tickets.keys().next().value!)
+    const token = randomUUID()
+    this.tickets.set(token, { ...media, target, local, lastUse: now, id: requestId?.replace(/[^a-z0-9-]/gi, '').slice(0, 40) || token.slice(0, 8) })
+    return 'http://127.0.0.1:' + this.port + '/media/' + token
   }
 
-  localUrlFor(filePath: string): string {
-    return 'http://127.0.0.1:' + this.port + '/local?p=' + encodeURIComponent(filePath)
+  streamUrlFor(target: string, ctx?: MediaIdentity & { requestId?: string }): string {
+    const url = new URL(target)
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('无效音频地址')
+    return this.issue(target, false, ctx?.requestId, ctx)
+  }
+
+  localUrlFor(filePath: string): string { return this.issue(filePath, true) }
+
+  failureFor(streamUrl: string): MediaTicket['failure'] {
+    const prefix = 'http://127.0.0.1:' + this.port + '/media/'
+    if (!streamUrl.startsWith(prefix)) return undefined
+    return this.tickets.get(streamUrl.slice(prefix.length))?.failure
   }
 
   private async handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
-    const u = new URL(req.url ?? '/', 'http://127.0.0.1')
-    if (u.pathname === '/stream') {
-      const target = Buffer.from(u.searchParams.get('u') ?? '', 'base64url').toString('utf-8')
-      if (!/^https?:/i.test(target)) { res.writeHead(400); res.end(); return }
-      const ctx: StreamCtx = {
-        songJson: u.searchParams.get('k') ? Buffer.from(u.searchParams.get('k')!, 'base64url').toString('utf-8') : undefined,
-        quality: u.searchParams.get('q') ?? undefined,
-        pinned: u.searchParams.get('p')
-      }
-      await this.proxyStream(target, req, res, ctx)
-      return
+    const token = /^\/media\/([a-f0-9-]+)$/.exec(req.url ?? '')?.[1]
+    const ticket = token && this.tickets.get(token)
+    if (req.headers.host !== '127.0.0.1:' + this.port || !ticket || Date.now() - ticket.lastUse > 12 * 3600_000) {
+      res.writeHead(404); res.end(); return
     }
-    if (u.pathname === '/local') {
-      // URLSearchParams already decodes once; a literal '%' or '%20' is part of the filename.
-      const p = u.searchParams.get('p') ?? ''
+    if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); res.end(); return }
+    ticket.lastUse = Date.now()
+    res.setHeader('Cache-Control', 'private, no-store')
+    if (!ticket.local) { await this.proxyStream(ticket, req, res); return }
+    if (ticket.local) {
+      const p = ticket.target
       if (!/\.(mp3|flac|lrc)$/i.test(p) || !fs.existsSync(p)) { res.writeHead(404); res.end(); return }
       const stat = fs.statSync(p)
       if (!stat.isFile()) { res.writeHead(404); res.end(); return }
@@ -184,7 +185,7 @@ export class MediaServer {
    * 无缝上游代理:上游断开/卡死时,用 Range 从已发送字节处续拉;
    * 若重新解析改变地址,交给播放器按时间点恢复,避免拼接不同音频的字节。
    */
-  private async proxyStream(target: string, req: http.IncomingMessage, res: http.ServerResponse, ctx: StreamCtx): Promise<void> {
+  private async proxyStream(ticket: MediaTicket, req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     const clientRange = req.headers.range
     const requestedRange = clientRange ? parseRange(clientRange) : undefined
     if (clientRange && !requestedRange) { res.writeHead(416); res.end(); return }
@@ -193,14 +194,14 @@ export class MediaServer {
     this.clients.add(client)
     req.once('aborted', onClose)
     res.once('close', onClose)
-    let url = target
+    const url = ticket.target
     let sent = 0
     let baseOffset = 0
     let responseEnd: number | undefined
     let expectedBytes: number | undefined
     let totalSize: number | undefined
     let headersWritten = false
-    let consecutiveSameUrlFails = 0
+    const diagnostic = (event: string) => this.options.onDiagnostic(`id=${ticket.id} ${event} sent=${sent}`)
 
     try {
       for (let attempt = 1; attempt <= this.options.maxAttempts; attempt++) {
@@ -212,14 +213,21 @@ export class MediaServer {
         try {
           client.signal.throwIfAborted()
           const headers: Record<string, string> = {
-            'User-Agent': UA, Referer: refererFor(url), Accept: '*/*', 'Accept-Encoding': 'identity'
+            'User-Agent': UA, Accept: '*/*', 'Accept-Encoding': 'identity'
           }
+          const referer = refererFor(url)
+          if (referer) headers.Referer = referer
           if (headersWritten) headers.Range = 'bytes=' + (baseOffset + sent) + '-' + (responseEnd ?? '')
           else if (clientRange) headers.Range = clientRange
+          if (headers.Range && ticket.validator) headers['If-Range'] = ticket.validator
           // This deadline covers response headers only. A whole-body timeout cuts every long song.
-          const headerTimer = setTimeout(() => controller.abort(new Error('upstream headers timed out')), this.options.headerTimeoutMs)
+          const startup = ticket.hasAlternative && !headersWritten && sent === 0 && baseOffset === 0
+          const headerTimer = setTimeout(() => controller.abort(new Error('upstream headers timed out')),
+            startup ? Math.min(this.options.headerTimeoutMs, 3300) : this.options.headerTimeoutMs)
           try { upstream = await fetch(url, { headers, redirect: 'follow', signal: controller.signal }) }
           finally { clearTimeout(headerTimer) }
+          diagnostic('attempt=' + attempt + ' status=' + upstream.status)
+          if (upstream.status >= 400 && upstream.status < 500 && upstream.status !== 416) throw new InvalidMedia('http-' + upstream.status)
           if (upstream.status === 416 && !headersWritten) {
             const rangeHeader = upstream.headers.get('content-range')
             res.writeHead(416, rangeHeader ? { 'Content-Range': rangeHeader } : {}); res.end(); return
@@ -227,11 +235,28 @@ export class MediaServer {
           if (upstream.status !== 200 && upstream.status !== 206) throw new Error('upstream status ' + upstream.status)
           if (!upstream.body) throw new Error('upstream no body')
           const ctype = upstream.headers.get('content-type') ?? ''
-          if (!/audio|octet-stream|mpeg|flac|mp3|m4a|aac|ogg|wav/i.test(ctype)) throw new Error('upstream not audio: ' + ctype.slice(0, 40))
+          const mime = ctype.toLowerCase().split(';')[0].trim()
+          if (mime && !/^(audio\/|application\/(octet-stream|ogg|x-flac)$|video\/(mp4|webm)$|binary\/octet-stream$)/.test(mime)) {
+            throw new InvalidMedia('non-audio')
+          }
+          const etag = upstream.headers.get('etag')
+          const validator = etag && !etag.startsWith('W/') ? etag : upstream.headers.get('last-modified') ?? undefined
+          if (ticket.validator && validator !== ticket.validator) throw new InvalidMedia('identity-changed')
+          if (ticket.mime && mime && ticket.mime !== mime) throw new InvalidMedia('type-changed')
           const contentRange = upstream.status === 206 ? parseContentRange(upstream.headers.get('content-range')) : null
           if (upstream.status === 206 && !contentRange) throw new Error('invalid upstream content-range')
           const rawLength = upstream.headers.get('content-length')
           const contentLength = rawLength !== null && /^\d+$/.test(rawLength) && Number.isSafeInteger(Number(rawLength)) ? Number(rawLength) : undefined
+          const total = contentRange ? contentRange.total : contentLength
+          const file = new URL(upstream.url || url).pathname + ' ' + (upstream.headers.get('content-disposition') ?? '')
+          if (noticeResponse(ticket, mime, total, file)) throw new InvalidMedia('notice')
+          if (ticket.total !== undefined && total !== undefined && ticket.total !== total) throw new InvalidMedia('length-changed')
+          if (contentLength === 0) throw new InvalidMedia('empty')
+          if (contentRange && contentLength != null && contentLength !== contentRange.end - contentRange.start + 1) throw new InvalidMedia('range-length')
+          ticket.validator ??= validator
+          ticket.total ??= total
+          ticket.mime ||= mime
+          diagnostic('type=' + (mime.startsWith('audio/') ? mime.replace(/[^a-z0-9/+.\-]/g, '').slice(0, 32) : 'binary') + ' start=' + (contentRange?.start ?? 0) + ' total=' + (total ?? '?'))
           let skip = 0
           if (!headersWritten) {
             if (contentRange) {
@@ -251,7 +276,7 @@ export class MediaServer {
               responseEnd = contentLength !== undefined ? contentLength - 1 : undefined
               totalSize = contentLength
             }
-            const h: Record<string, string> = { 'Content-Type': ctype, 'Accept-Ranges': 'bytes', 'Access-Control-Allow-Origin': '*' }
+            const h: Record<string, string> = { 'Content-Type': ctype || 'application/octet-stream', 'Accept-Ranges': 'bytes' }
             if (contentRange) h['Content-Range'] = 'bytes ' + contentRange.start + '-' + contentRange.end + '/' + (contentRange.total ?? '*')
             if (expectedBytes !== undefined) h['Content-Length'] = String(expectedBytes)
             res.writeHead(upstream.status, h)
@@ -279,6 +304,10 @@ export class MediaServer {
               res.end(); return
             }
             let value = chunk.value
+            if (!sent && !baseOffset && !skip) {
+              const head = Buffer.from(value.subarray(0, 128)).toString('utf8').trimStart()
+              if (/^(?:<!doctype|<html|<head|<body|<\?xml|\{\s*"|\[\s*\{)/i.test(head)) throw new InvalidMedia('non-audio-body')
+            }
             if (skip > 0) {
               const skipped = Math.min(skip, value.length)
               value = value.subarray(skipped)
@@ -293,9 +322,12 @@ export class MediaServer {
           }
         } catch (e) {
           if (client.signal.aborted || res.writableEnded || res.destroyed) return
-          consecutiveSameUrlFails++
-          console.log('[media] 上游中断,第' + attempt + '次重连: ' + String(e).slice(0, 80) + ' (已发送 ' + sent + ' 字节)')
-          if (attempt >= this.options.maxAttempts) {
+          diagnostic('failure=' + (e instanceof InvalidMedia ? e.message : 'transport'))
+          // 启动尚无音频字节时把机会交给备用来源。已经有字节时仍校验续传。
+          const coldFailure = ticket.hasAlternative && !headersWritten && sent === 0
+          if (e instanceof InvalidMedia || coldFailure || attempt >= this.options.maxAttempts) {
+            ticket.failure = e instanceof InvalidMedia && e.message === 'notice' ? 'notice' :
+              e instanceof InvalidMedia && !/^http-(401|403|408|410|429)$/.test(e.message) ? 'format' : 'network'
             if (!headersWritten) { res.writeHead(502); res.end() }
             else res.destroy()
             return
@@ -305,19 +337,6 @@ export class MediaServer {
           controller.abort()
           try { if (reader) await reader.cancel(); else await upstream?.body?.cancel() } catch { /* already closed */ }
           finally { try { reader?.releaseLock() } catch { /* already released */ } }
-        }
-        // Same-url failures may request a fresh address; cancellation must not wait for parsing.
-        if (consecutiveSameUrlFails >= 2 && ctx.songJson && this.freshUrlProvider) {
-          try {
-            const fresh = await abortable(this.freshUrlProvider(ctx.songJson, ctx.quality ?? '320k', ctx.pinned ?? null), client.signal)
-            if (fresh && fresh !== url) {
-              // A new parser URL may be another platform, codec, or bitrate. Byte offsets are
-              // not interchangeable; let the renderer reopen at the saved playback time.
-              if (headersWritten) { res.destroy(); return }
-              url = fresh
-              consecutiveSameUrlFails = 0
-            }
-          } catch { if (client.signal.aborted) return }
         }
         await sleep(this.options.retryDelayMs * attempt, client.signal)
       }
@@ -330,6 +349,7 @@ export class MediaServer {
   }
 
   stop(): void {
+    this.tickets.clear()
     for (const client of this.clients) client.abort(new Error('media server stopped'))
     this.server?.close()
     this.server?.closeAllConnections()

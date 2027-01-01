@@ -5,6 +5,8 @@ import { TitleBar } from './components/TitleBar'
 import { Sidebar } from './components/Sidebar'
 import { PlayerDock } from './components/PlayerDock'
 import { FullPlayer } from './components/FullPlayer'
+import { PlaylistEditor } from './components/PlaylistEditor'
+import { CollectionView } from './views/CollectionView'
 import { SearchView } from './views/SearchView'
 import { DiscoverView } from './views/DiscoverView'
 import { PlaylistView } from './views/PlaylistView'
@@ -124,8 +126,10 @@ export function App(): JSX.Element {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null
-      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable ||
+        t.closest('dialog') || (e.code === 'Space' && t.tagName === 'BUTTON'))) return
       const audio = getAudio()
+      if (e.code !== 'Space' && (!useStore.getState().streamUrl || useStore.getState().loading || useStore.getState().stage === 'failed')) return
       if (e.code === 'Space') {
         e.preventDefault()
         void useStore.getState().togglePlay()
@@ -160,6 +164,7 @@ export function App(): JSX.Element {
                   {view === 'search' && <SearchView />}
                   {view === 'downloads' && <DownloadsView />}
                   {view === 'library' && <LibraryView />}
+                  {(view === 'recent' || view === 'favorites') && <CollectionView kind={view} />}
                   {view === 'sources' && <SourceCenterView />}
                   {view === 'settings' && <SettingsView />}
               </div>
@@ -167,6 +172,7 @@ export function App(): JSX.Element {
           </div>
         </div>
         <PlayerDock />
+        <PlaylistEditor />
       </div>
       <AnimatePresence>
         {fullPlayer && current && <FullPlayer />}

@@ -78,13 +78,7 @@ export function PlaylistView(): JSX.Element {
       showToast('已把前 5 首加入下载队列（节流保护）')
     }
 
-    const renamePl = async () => {
-      const name = window.prompt('重命名歌单：', pl.name)
-      if (!name || name === pl.name) return
-      await window.glass.plRename(pl.id, name)
-      await refreshPlaylists()
-      showToast('已重命名为「' + name + '」')
-    }
+    const renamePl = () => useStore.setState({ playlistAction: { kind: 'rename', playlist: pl } })
 
     const exportPl = async () => {
       const json = await window.glass.plExport(pl.id)
@@ -93,20 +87,8 @@ export function PlaylistView(): JSX.Element {
       showToast('歌单 JSON 已复制到剪贴板(' + pl.songs.length + ' 首),可导入安卓端')
     }
 
-    const importPl = async () => {
-      const text = window.prompt('粘贴歌单 JSON 文本(可从安卓端导出):')
-      if (!text) return
-      const r = await window.glass.plImport(text)
-      showToast(r.detail)
-      await refreshPlaylists()
-    }
-
-    const deletePl = async () => {
-      if (!window.confirm('删除歌单「' + pl.name + '」？歌曲文件不受影响')) return
-      await window.glass.plDelete(pl.id)
-      await refreshPlaylists()
-      setView('discover')
-    }
+    const importPl = () => useStore.setState({ playlistAction: { kind: 'import' } })
+    const deletePl = () => useStore.setState({ playlistAction: { kind: 'delete', playlist: pl } })
 
     return (
       <div style={{ maxWidth: 1100, margin: '0 auto' }}>

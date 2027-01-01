@@ -1,3 +1,5 @@
+import type { PlaybackOptions, PlaybackReport, StreamTicket } from '../shared/playback'
+
 export interface SongOrigin {
   providerId: string
   platform: string
@@ -24,6 +26,11 @@ export interface SourceHealth {
   failCount: number
   lastError?: string
   lastOkAt?: number
+  playbackOk?: number
+  playbackFailures?: number
+  lastPlaybackFailureKind?: string
+  lastPlaybackOk?: number
+  lastPlaybackFailure?: number
 }
 
 export interface ProviderSnapshot {
@@ -35,6 +42,9 @@ export interface ProviderSnapshot {
 }
 
 export interface LxEntrySnap {
+  loaded?: boolean
+  loadFailed?: boolean
+  canRollback?: boolean
   id: string
   name: string
   enabled: boolean
@@ -48,11 +58,12 @@ export interface LxEntrySnap {
 export interface HttpTemplateSnap {
   id: string
   name: string
-  urlTemplate: string
+  urlTemplate?: string
   enabled?: boolean
 }
 
 export interface SourcesSnapshot {
+  pinnedProviderId?: string | null
   providers: ProviderSnapshot[]
   mode: 'auto' | 'manual'
   lxEntries: LxEntrySnap[]
@@ -79,6 +90,9 @@ export interface DownloadItem {
 }
 
 export interface Settings {
+  retiredPin?: string
+  pinnedProviderId?: string | null
+  reliablePlayback?: boolean
   downloadDir: string
   quality: '128k' | '320k' | 'flac'
   mode: 'auto' | 'manual'
@@ -104,6 +118,9 @@ export interface SearchPage {
 }
 
 export interface MfEntrySnap {
+  loaded?: boolean
+  loadFailed?: boolean
+  canRollback?: boolean
   id: string
   name: string
   platform: string
@@ -123,8 +140,13 @@ export interface UserPlaylist {
 }
 
 export interface GlassApi {
+  devFixture?: boolean
   search(keyword: string, page?: number): Promise<SearchPage>
-  resolve(song: Song, quality: string, pinnedProviderId?: string | null): Promise<{ url: string; streamUrl: string; providerId: string; platform: string; quality: string }>
+  resolve(song: Song, quality: string, pinnedProviderId?: string | null, options?: PlaybackOptions): Promise<StreamTicket>
+  cancelResolve?(requestId: string): void
+  streamFailure?(streamUrl: string): Promise<'network' | 'format' | 'notice' | undefined>
+  playbackReport?(report: PlaybackReport): void
+  diag?(message: string): void
   pic(song: Song): Promise<string | undefined>
   lyric(song: Song): Promise<string | undefined>
   enqueue(song: Song, quality: string): Promise<DownloadItem>
@@ -145,8 +167,9 @@ export interface GlassApi {
   rollbackSource(id: string): Promise<{ ok: boolean; detail: string }>
   addScriptSource(name: string, url: string): Promise<{ ok: boolean; detail: string; id?: string }>
   addHttpSource(config: unknown): Promise<{ ok: boolean; detail: string }>
-  setMode(mode: 'auto' | 'manual'): Promise<SourcesSnapshot>
+  setMode(mode: 'auto' | 'manual', id?: string | null): Promise<SourcesSnapshot>
   plList(): Promise<UserPlaylist[]>
+  toggleLike(song: Song): Promise<boolean>
   plCreate(name: string): Promise<UserPlaylist>
   plDelete(id: string): Promise<void>
   plExport(id: string): Promise<string | null>

@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import { Play, Pause, SkipBack, SkipForward, Download, Loader2, Pin, PinOff, ListMusic, Volume2, Repeat, Repeat1, Shuffle, AudioLines, MoonStar, Maximize2, Captions, Plus } from 'lucide-react'
 import { useStore, getAudio } from '../stores/store'
 import { motion, AnimatePresence } from 'framer-motion'
-import { SourceBadge } from './SourceBadge'
+import { LikeButton } from './LikeButton'
+import { PlaybackFeedback } from './PlaybackFeedback'
 import { AddToPlaylistDialog } from './SongTable'
 import { LyricPanel } from './LyricPanel'
 import { PlaybackProgress } from './PlaybackProgress'
@@ -11,7 +12,7 @@ import { useLimbusVisible } from '../hooks/useLimbusVisible'
 const QUALITIES = [
   { id: '320k', label: '320K', tip: '320k 极品' },
   { id: '128k', label: '128K', tip: '128k 标准' },
-  { id: 'flac', label: 'SQ', tip: 'FLAC 无损' }
+  { id: 'flac', label: 'FLAC', tip: 'FLAC 无损' }
 ] as const
 
 export function PlayerDock(): JSX.Element | null {
@@ -20,7 +21,7 @@ export function PlayerDock(): JSX.Element | null {
   const loading = useStore(s => s.loading)
   const quality = useStore(s => s.quality)
   const setQuality = useStore(s => s.setQuality)
-  const resolveInfo = useStore(s => s.resolveInfo)
+  const stage = useStore(s => s.stage)
   const pinnedSourceId = useStore(s => s.pinnedSourceId)
   const setPinnedSource = useStore(s => s.setPinnedSource)
   const sources = useStore(s => s.sources)
@@ -35,8 +36,6 @@ export function PlayerDock(): JSX.Element | null {
   const setSleepTimer = useStore(s => s.setSleepTimer)
   const setFullPlayer = useStore(s => s.setFullPlayer)
   const limbusOn = useLimbusVisible()
-  const manualBlocked = useStore(s => s.manualBlocked)
-  const clearManualBlocked = useStore(s => s.clearManualBlocked)
   const showToast = useStore(s => s.showToast)
 
   const [volume, setVolume] = useState(() => {
@@ -46,7 +45,9 @@ export function PlayerDock(): JSX.Element | null {
   })
   const [showQuality, setShowQuality] = useState(false)
   const [showPin, setShowPin] = useState(false)
-  const [showQueue, setShowQueue] = useState(false)
+  const showQueue = useStore(s => s.queueOpen)
+  const setShowQueue = (flag: boolean | ((old: boolean) => boolean)) =>
+    useStore.setState(s => ({ queueOpen: typeof flag === 'boolean' ? flag : flag(s.queueOpen) }))
   const [plSong, setPlSong] = useState<import('../types').Song | null>(null)
   const [showLyric, setShowLyric] = useState(false)
   const [showSleep, setShowSleep] = useState(false)
@@ -56,7 +57,23 @@ export function PlayerDock(): JSX.Element | null {
     localStorage.setItem('lisn-volume', String(volume))
   }, [volume])
 
-  if (!current && !loading) return <div style={{ height: 'var(--dock-h)' }} />
+  useEffect(() => {
+    const audio = getAudio()
+    const sync = () => setVolume(audio.volume)
+    audio.addEventListener('volumechange', sync)
+    return () => audio.removeEventListener('volumechange', sync)
+  }, [])
+  useEffect(() => {
+    if (!showQueue && !showPin && !showQuality && !showSleep) return
+    const close = () => { useStore.setState({ queueOpen: false }); setShowPin(false); setShowQuality(false); setShowSleep(false) }
+    const outside = (e: PointerEvent) => { if (!(e.target as HTMLElement).closest('.quality-menu, .dlg')) close() }
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') close() }
+    window.addEventListener('pointerdown', outside)
+    window.addEventListener('keydown', key)
+    return () => { window.removeEventListener('pointerdown', outside); window.removeEventListener('keydown', key) }
+  }, [showQueue, showPin, showQuality, showSleep])
+  if (!current) return null
+  const local = current.key.startsWith('local:')
 
   const doDownload = async () => {
     if (!current) return
@@ -64,16 +81,19 @@ export function PlayerDock(): JSX.Element | null {
     showToast('已加入下载队列（' + current.name + ' · ' + quality.toUpperCase() + '）')
   }
 
-  const resolvableProviders = (sources?.providers ?? []).filter(p => p.health.status === 'ok')
+  const resolvableProviders = (sources?.providers ?? []).filter(p => p.health.status !== 'disabled')
   const qLabel = QUALITIES.find(q => q.id === quality)?.label ?? quality
 
   return (
     <>
       {showLyric && <LyricPanel />}
       <div className="dock glass-dock">
+      {stage === 'failed' && <PlaybackFeedback />}
+      <div className="dock-identity">
       {/* 左：封面 + 歌名/歌手 + 音质徽章（网易云式）;点击展开全屏播放页 */}
       <div
-        className="dock-track"
+        className="dock-track" role="button" tabIndex={0}
+        onKeyDown={e => { if (e.key === 'Enter') setFullPlayer(true) }}
         onClick={() => useStore.getState().setFullPlayer?.(true)}
         title="展开播放页 / 歌词"
         style={{ cursor: 'pointer' }}
@@ -84,16 +104,14 @@ export function PlayerDock(): JSX.Element | null {
         <div className="dock-meta">
           <div className="dock-name" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{current?.name ?? '解析中…'}</span>
-            <span className="src-badge" style={{ fontSize: 9.5, padding: '1px 7px' }}>{qLabel}</span>
           </div>
           <div className="dock-artist">{current?.artist ?? ''}</div>
-          <div className="dock-src">
-            {resolveInfo && <SourceBadge platform={resolveInfo.platform} text={resolveInfo.quality} />}
-          </div>
+          <div className="dock-src">{stage === 'failed' ? '播放未完成' : <PlaybackFeedback />}</div>
         </div>
       </div>
+      <LikeButton song={current} />
+      </div>
 
-      {/* 中：控制 + 进度（时间在进度条两端） */}
       <div className="dock-center">
         <div className="dock-controls">
           <button
@@ -105,7 +123,7 @@ export function PlayerDock(): JSX.Element | null {
             {playMode === 'one' ? <Repeat1 size={17} /> : playMode === 'shuffle' ? <Shuffle size={17} /> : <Repeat size={17} />}
           </button>
           <button className="ctrl-btn" onClick={playPrev} title="上一首"><SkipBack size={19} /></button>
-          <button className="play-btn" onClick={() => {
+          <button className="play-btn" title={loading ? '取消加载' : playing ? '暂停' : '播放'} onClick={() => {
             if (loading) { useStore.getState().pause(); return }
             void useStore.getState().togglePlay()
           }}>
@@ -127,7 +145,7 @@ export function PlayerDock(): JSX.Element | null {
               <motion.div className="queue-pop" initial={{ opacity: 0, y: 8, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 6 }} transition={{ duration: 0.18 }}>
                 <div className="q-head">当前播放（{queue.length}）</div>
                 {queue.map((s, i) => (
-                  <button key={s.key} className={'queue-item' + (i === queueIdx ? ' on' : '')} onClick={() => { void play(s, queue); }}>
+                  <button key={s.key + ':' + i} className={'queue-item' + (i === queueIdx ? ' on' : '')} onClick={() => { void play(s, queue); }}>
                     <span className="qi-idx">{i === queueIdx ? '♪' : String(i + 1).padStart(2, '0')}</span>
                     <div style={{ minWidth: 0, flex: 1 }}>
                       <div className="qi-name">{s.name}</div>
@@ -161,8 +179,8 @@ export function PlayerDock(): JSX.Element | null {
 
         {/* 音质 */}
         <div className="quality-menu">
-          <button className="q-pill" onClick={() => { setShowQuality(v => !v); setShowPin(false); setShowQueue(false) }}>
-            {qLabel}
+          <button className="q-pill" title={local ? '本地文件按原音质播放' : '选择首选音质'} disabled={local} onClick={() => { setShowQuality(v => !v); setShowPin(false); setShowQueue(false) }}>
+            {local ? (current.key.toLowerCase().endsWith('.flac') ? 'FLAC' : 'MP3') : qLabel}
           </button>
           <AnimatePresence>
             {showQuality && (
@@ -189,7 +207,7 @@ export function PlayerDock(): JSX.Element | null {
                   锁定后解析只走该音源（{sources?.mode === 'manual' ? '手动模式' : '自动模式'}）
                 </div>
                 <button className="q-opt" onClick={() => { setPinnedSource(null); setShowPin(false) }}>
-                  <span>自动竞速（清除锁定）</span>
+                  <span>自动选择</span>
                 </button>
                 {resolvableProviders.map(p => (
                   <button key={p.id} className={'q-opt' + (pinnedSourceId === p.id ? ' on' : '')} onClick={() => { setPinnedSource(p.id); setShowPin(false) }}>
@@ -236,7 +254,7 @@ export function PlayerDock(): JSX.Element | null {
             )}
           </AnimatePresence>
         </div>
-        <button className="icon-btn" onClick={doDownload} title={'下载 ' + quality.toUpperCase()}>
+        <button className="icon-btn" disabled={local} onClick={doDownload} title={'下载 ' + quality.toUpperCase()}>
           <Download size={17} />
         </button>
         <button
@@ -255,15 +273,6 @@ export function PlayerDock(): JSX.Element | null {
         {plSong && <AddToPlaylistDialog song={plSong} onClose={() => setPlSong(null)} />}
       </AnimatePresence>
 
-      <AnimatePresence>
-        {manualBlocked && (
-          <motion.div className="toast" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
-            <span>锁定音源解析失败，是否切回自动竞速？</span>
-            <button className="mini-btn primary" onClick={() => { setPinnedSource(null); void play(manualBlocked) }}>切回自动</button>
-            <button className="mini-btn" onClick={clearManualBlocked}>保持锁定</button>
-          </motion.div>
-        )}
-      </AnimatePresence>
     </div>
     </>
   )

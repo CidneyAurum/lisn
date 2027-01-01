@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { Play, Pause, SkipBack, SkipForward, X, Volume2, Repeat, Repeat1, Shuffle, Loader2, Plus } from 'lucide-react'
 import { useStore, getAudio } from '../stores/store'
 import { useSongLyrics } from '../hooks/useSongLyrics'
+import { LikeButton } from './LikeButton'
+import { PlaybackFeedback } from './PlaybackFeedback'
 import { LyricLines } from './LyricLines'
 import { PlaybackProgress } from './PlaybackProgress'
 import { LimbusPerformance } from './LimbusPerformance'
@@ -19,7 +21,7 @@ export function FullPlayer(): JSX.Element {
   const playNext = useStore(s => s.playNext)
   const playPrev = useStore(s => s.playPrev)
   const setFullPlayer = useStore(s => s.setFullPlayer)
-  const quality = useStore(s => s.quality)
+  const local = current?.key.startsWith('local:')
 
   const audio = getAudio()
   const [volume, setVolume] = useState(audio.volume)
@@ -49,11 +51,12 @@ export function FullPlayer(): JSX.Element {
         <div className="fp-cover">
           {current?.picUrl
             ? <img src={current.picUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 'var(--r-lg)' }} />
-            : <Play size={64} color="var(--text-3)" />}
+            : <div className="vinyl"><div className="vinyl-label"><span>聆</span><small>L I S N</small></div></div>}
         </div>
         <div className="fp-right">
           <div className="fp-title" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <span>{current?.name ?? ''}</span>
+            {current && <LikeButton song={current} />}
             {current && (
               <button className="fp-limbus-btn" title="加入歌单" onClick={() => setPlSong(current)}>
                 <Plus size={13} />
@@ -92,21 +95,12 @@ export function FullPlayer(): JSX.Element {
               演出
             </button>
           </div>
-          <div
-            className="fp-quality"
-            style={{ cursor: 'pointer' }}
-            title="点击切换音质(下一首生效)"
-            onClick={() => {
-              const order = ['128k', '320k', 'flac']
-              const cur = useStore.getState().quality
-              const next = (order as readonly string[])[(order.indexOf(cur) + 1) % order.length] as '128k' | '320k' | 'flac'
-              void window.glass.patchSettings({ quality: next }).then(async () => {
-                await useStore.getState().refreshSettings()
-                useStore.getState().showToast('音质切换为 ' + next.toUpperCase() + ',下一首生效')
-              })
-            }}
-          >
-            {quality.toUpperCase()} · {playMode === 'loop' ? '列表循环' : playMode === 'shuffle' ? '随机' : '单曲循环'}
+          <div className="fp-quality">
+            <PlaybackFeedback full />
+            {!local && <button className="fp-limbus-btn" title="切换首选音质" onClick={() => {
+              const state = useStore.getState()
+              state.setQuality(state.quality === '128k' ? '320k' : state.quality === '320k' ? 'flac' : '128k')
+            }}>切换音质</button>}
           </div>
           {showLimbus && lrc.length > 0 ? (
             <div className="fp-limbus">

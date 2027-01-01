@@ -1,20 +1,15 @@
 import { create } from 'zustand'
+import { restoreQueue, saveQueue } from '../utils/queueStorage'
 import type { Song, DownloadItem, SourcesSnapshot, Settings, LibraryFile, UserPlaylist } from '../types'
-import { LatestRequest, applySongCovers, mergeSearchPage, queueIndex, waitForMetadata } from '../utils/playerState'
+import { PlaybackController, type PlayerState } from '../player/playbackController'
+import { applySongCovers, mergeSearchPage, queueIndex } from '../utils/playerState'
 
-export type View = 'discover' | 'search' | 'playlist' | 'downloads' | 'library' | 'sources' | 'settings'
+export type View = 'discover' | 'search' | 'playlist' | 'downloads' | 'library' | 'sources' | 'settings' | 'recent' | 'favorites'
 
-interface PlayerState {
-  current: Song | null
-  streamUrl: string | null
-  playing: boolean
-  loading: boolean
-  quality: '128k' | '320k' | 'flac'
-  resolveInfo: { providerId: string; platform: string; quality: string; note?: string } | null
-  error: string | null
-  manualBlocked: Song | null
-  pinnedSourceId: string | null
-}
+export type PlaylistAction =
+  | { kind: 'create' | 'import' }
+  | { kind: 'rename' | 'delete'; playlist: UserPlaylist }
+  | { kind: 'save'; keyword: string; songs: Song[] }
 
 interface AppState extends PlayerState {
   view: View
@@ -39,9 +34,15 @@ interface AppState extends PlayerState {
     | { kind: 'custom'; id: string }
     | null
   playlists: UserPlaylist[]
+  playlistAction: PlaylistAction | null
+  recent: Song[]
+  rememberPlay: (song: Song) => void
+  clearRecent: () => void
+  searchError: string | null
   // 播放队列（来自搜索结果）
   queue: Song[]
   queueIdx: number
+  queueOpen: boolean
   // toast
   toast: { id: number; msg: string } | null
 
@@ -61,12 +62,12 @@ interface AppState extends PlayerState {
   cyclePlayMode: () => void
   sleepTimerAt: number | null
   setSleepTimer: (minutes: number) => void
-  setPlaying: (p: boolean) => void
+  retryPlayback: () => void
   pause: () => void
   playLocalFile: (filePath: string, name: string, artist: string) => Promise<void>
   togglePlay: () => Promise<void>
   setQuality: (q: '128k' | '320k' | 'flac') => void
-  setPinnedSource: (id: string | null) => void
+  setPinnedSource: (id: string | null) => Promise<boolean>
   clearManualBlocked: () => void
   refreshDownloads: () => Promise<void>
   refreshSources: () => Promise<void>
@@ -78,10 +79,8 @@ interface AppState extends PlayerState {
 
 // 模块级 <audio> 单例
 let audioEl: HTMLAudioElement | null = null
-const playbackRequest = new LatestRequest()
 let searchToken = 0
-let wantsPlayback = false
-let loadedSongKey: string | null = null
+let modeToken = 0
 export function getAudio(): HTMLAudioElement {
   if (!audioEl) {
     audioEl = new Audio()
@@ -135,51 +134,7 @@ function pumpPics(): void {
   }
 }
 
-function beginPlayback(): AbortSignal {
-  const signal = playbackRequest.begin()
-  wantsPlayback = true
-  resetRecovery()
-  markIntentionalLoad()
-  getAudio().pause()
-  return signal
-}
-
-async function resolveStream(song: Song): Promise<{ streamUrl: string; resolveInfo: PlayerState['resolveInfo']; crossPlatform?: boolean }> {
-  if (song.key.startsWith('local:')) {
-    return { streamUrl: await window.glass.localStreamUrl(song.key.slice(6)), resolveInfo: null }
-  }
-  const state = useStore.getState()
-  const result = await window.glass.resolve(song, state.quality, state.pinnedSourceId) as Awaited<ReturnType<typeof window.glass.resolve>> & { note?: string; crossPlatform?: boolean }
-  return {
-    streamUrl: result.streamUrl,
-    resolveInfo: { providerId: result.providerId, platform: result.platform, quality: result.quality, note: result.note },
-    crossPlatform: result.crossPlatform
-  }
-}
-
-async function loadStream(song: Song, url: string, signal: AbortSignal, resumeAt = 0): Promise<boolean> {
-  if (!playbackRequest.isCurrent(signal)) return false
-  const audio = getAudio()
-  markIntentionalLoad()
-  const metadata = resumeAt > 0 ? waitForMetadata(audio, signal) : null
-  loadedSongKey = song.key
-  audio.loop = useStore.getState().playMode === 'one'
-  audio.src = url
-  if (metadata && !await metadata) {
-    if (!playbackRequest.isCurrent(signal)) return false
-    throw new Error('音频元数据加载失败')
-  }
-  if (!playbackRequest.isCurrent(signal)) return false
-  if (resumeAt > 0) {
-    try { audio.currentTime = Number.isFinite(audio.duration) ? Math.min(resumeAt, Math.max(0, audio.duration - 0.1)) : resumeAt } catch { /* 流不支持 seek */ }
-  }
-  await audio.play()
-  if (!playbackRequest.isCurrent(signal)) return false
-  lastPosSec = audio.currentTime
-  lastPosChangeAt = Date.now()
-  stallStart = 0
-  return true
-}
+const restored = restoreQueue(localStorage)
 
 export const useStore = create<AppState>((set, get) => ({
   view: 'discover',
@@ -196,12 +151,29 @@ export const useStore = create<AppState>((set, get) => ({
   library: null,
   playlist: null,
   playlists: [],
-  queue: (() => { try { return JSON.parse(localStorage.getItem('lisn-lastplay') || 'null')?.queue ?? [] } catch { return [] } })(),
-  queueIdx: (() => { try { return JSON.parse(localStorage.getItem('lisn-lastplay') || 'null')?.queueIdx ?? -1 } catch { return -1 } })(),
+  playlistAction: null,
+  searchError: null,
+  recent: (() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('lisn-recent') ?? '[]')
+      return Array.isArray(saved) ? saved.filter(s => s?.key && s.name && Array.isArray(s.origins)).slice(0, 30) : []
+    } catch { return [] }
+  })(),
+  rememberPlay: song => {
+    const recent = [song, ...get().recent.filter(s => s.key !== song.key)].slice(0, 30)
+    set({ recent })
+    try { localStorage.setItem('lisn-recent', JSON.stringify(recent)) } catch { /* 本次会话仍可访问 */ }
+  },
+  clearRecent: () => {
+    set({ recent: [] })
+    try { localStorage.removeItem('lisn-recent') } catch { /* 本地空间不可用 */ }
+  },
+  ...restored,
+  queueOpen: false,
   toast: null,
-
-  current: (() => { try { return JSON.parse(localStorage.getItem('lisn-lastplay') || 'null')?.current ?? null } catch { return null } })(),
   streamUrl: null,
+  stage: 'idle',
+  playbackError: null,
   playing: false,
   loading: false,
   quality: '320k',
@@ -229,7 +201,7 @@ export const useStore = create<AppState>((set, get) => ({
       set({ searchHistory: clipped })
       try { localStorage.setItem('lisn-search-history', JSON.stringify(clipped)) } catch { /* 配额 */ }
     }
-    set({ searching: true, loadingMore: false, searched: true, keyword, error: null, results: [], page: 1, hasMore: false })
+    set({ searching: true, loadingMore: false, searched: true, keyword, searchError: null, results: [], page: 1, hasMore: false })
     try {
       const r = await window.glass.search(keyword, 1)
       if (token !== searchToken) return
@@ -237,7 +209,7 @@ export const useStore = create<AppState>((set, get) => ({
       get().ensurePics(r.songs)
     } catch (e) {
       if (token !== searchToken) return
-      set({ searching: false, results: [], error: e instanceof Error ? e.message : String(e) })
+      set({ searching: false, results: [], searchError: '搜索服务未响应，请检查网络或音源状态' })
     }
   },
 
@@ -276,36 +248,9 @@ export const useStore = create<AppState>((set, get) => ({
     const candidates = list ?? (st.queue.some(item => item.key === song.key) ? st.queue : st.results)
     const queue = candidates.some(item => item.key === song.key) ? candidates : [song]
     const idx = queue.findIndex(item => item.key === song.key)
-    const signal = beginPlayback()
-    lastPosSec = 0
-    lastPosChangeAt = 0
-    stallStart = 0
-    set({
-      current: song, playing: false, loading: true, error: null, manualBlocked: null,
-      streamUrl: null, resolveInfo: null, queue, queueIdx: idx
-    })
+    set({ queue, queueIdx: idx, current: song, toast: null })
     get().ensurePics([song])
-    try {
-      const res = await resolveStream(song)
-      if (!await loadStream(song, res.streamUrl, signal)) return
-      set({ streamUrl: res.streamUrl, playing: true, loading: false, resolveInfo: res.resolveInfo })
-      if (res.crossPlatform) get().showToast('原平台无可用源,已用' + (res.resolveInfo?.note ?? '跨平台音源') + '播放')
-    } catch (e: any) {
-      if (!playbackRequest.isCurrent(signal)) return
-      wantsPlayback = false
-      const msg = String(e?.message ?? e)
-      // play() 被新的加载请求打断属于正常竞态,不是解析失败
-      if (e?.name === 'AbortError' || msg.includes('interrupted by a new load request')) {
-        set({ playing: false, loading: false })
-        return
-      }
-      if (e?.code === 'manual-blocked' || msg.includes('manual-blocked') || msg.includes('锁定音源解析失败') || msg.includes('指定音源不存在或未加载')) {
-        set({ loading: false, manualBlocked: song, error: null })
-      } else {
-        set({ loading: false, playing: false, error: msg })
-        get().showToast('解析失败：' + msg.slice(0, 80))
-      }
-    }
+    await playback.play(song)
   },
 
   playNext: () => {
@@ -350,67 +295,36 @@ export const useStore = create<AppState>((set, get) => ({
     const s = get().settings
     if (s) { const nextSettings = { ...s, playMode: next }; set({ settings: nextSettings }); void window.glass.patchSettings({ playMode: next }) }
   },
-  setPlaying: (p) => set({ playing: p }),
-  pause: () => {
-    wantsPlayback = false
-    playbackRequest.cancel()
-    resetRecovery()
-    markIntentionalLoad()
-    getAudio().pause()
-    set({ playing: false, loading: false })
-  },
+  retryPlayback: () => playback.retry(),
+  pause: () => playback.pause(),
   /** 本地文件播放:更新 current(此前遗漏导致歌词/封面串到上一首在线歌曲) */
   playLocalFile: async (filePath: string, name: string, artist: string) => {
     const song: Song = { key: 'local:' + filePath, name, artist, origins: [] }
     await get().play(song, [song])
   },
-  togglePlay: async () => {
-    const audio = getAudio()
-    if (wantsPlayback || !audio.paused) { get().pause(); return }
-    const st = get()
-    if (!st.current) return
-    if (!audio.src || loadedSongKey !== st.current.key) {
-      await get().play(st.current, st.queue)
-      return
-    }
-    const signal = beginPlayback()
-    try {
-      await audio.play()
-      if (playbackRequest.isCurrent(signal)) {
-        lastPosChangeAt = Date.now()
-        stallStart = 0
-        set({ playing: true, loading: false, error: null })
-      }
-    } catch {
-      if (!playbackRequest.isCurrent(signal)) return
-      // 流已过期/失效(免费源链接有时效):重新解析并断点续播
-      const resumeAt = Math.max(0, audio.currentTime)
-      set({ loading: true })
-      get().showToast('播放流已失效,正在重新解析…')
-      try {
-        const res = await resolveStream(st.current)
-        if (!await loadStream(st.current, res.streamUrl, signal, resumeAt)) return
-        set({ playing: true, loading: false, streamUrl: res.streamUrl, resolveInfo: res.resolveInfo })
-        get().showToast('已恢复播放')
-      } catch {
-        if (!playbackRequest.isCurrent(signal)) return
-        wantsPlayback = false
-        set({ playing: false, loading: false, error: '恢复播放失败' })
-        get().showToast('恢复播放失败,请尝试切下一首')
-      }
-    }
-  },
+  togglePlay: () => playback.toggle(),
   setQuality: (q) => {
     if (get().quality === q) return
     set({ quality: q })
-    const { current, queue, settings } = get()
+    const { settings } = get()
     if (settings) set({ settings: { ...settings, quality: q } })
     void window.glass.patchSettings({ quality: q }).catch(() => {})
-    if (current && !current.key.startsWith('local:')) void get().play(current, queue)
+    playback.qualityChanged()
   },
-  setPinnedSource: (id) => {
-    set({ pinnedSourceId: id })
-    get().showToast(id ? '已锁定指定音源，解析将只走该源' : '已清除锁定，回到自动竞速')
+  setPinnedSource: async (id) => {
+    const token = ++modeToken
+    try {
+      const sources = await window.glass.setMode(id ? 'manual' : 'auto', id)
+      if (modeToken !== token) return false
+      const { settings } = get()
+      set({ sources, pinnedSourceId: id, manualBlocked: null,
+        settings: settings ? { ...settings, mode: sources.mode, pinnedProviderId: id } : null })
+      get().showToast(id ? '已锁定音源，下次播放时生效' : '已恢复自动选择')
+      return true
+    } catch {
+      if (modeToken === token) get().showToast('音源设置未保存，请重试')
+      return false
+    }
   },
   clearManualBlocked: () => set({ manualBlocked: null }),
 
@@ -418,7 +332,8 @@ export const useStore = create<AppState>((set, get) => ({
   refreshSources: async () => set({ sources: await window.glass.sources() }),
   refreshSettings: async () => {
     const s = await window.glass.getSettings()
-    set({ settings: s, quality: s.quality, playMode: s.playMode ?? 'loop' })
+    if (s.retiredPin && !get().settings) get().showToast('原锁定音源已被上游归档或下架，已恢复自动选择')
+    set({ settings: s, quality: s.quality, playMode: s.playMode ?? 'loop', pinnedSourceId: s.mode === 'manual' ? s.pinnedProviderId ?? null : null })
   },
   refreshLibrary: async () => set({ library: await window.glass.libraryScan() }),
   refreshPlaylists: async () => set({ playlists: await window.glass.plList() }),
@@ -435,123 +350,13 @@ useStore.subscribe((s, p) => {
   const queueChanged = s.queue !== p.queue && (s.queue.length !== p.queue.length || s.queue.some((song, index) =>
     song.key !== p.queue[index]?.key || song.origins !== p.queue[index]?.origins))
   if (s.current && (s.current.key !== p.current?.key || queueChanged || s.queueIdx !== p.queueIdx)) {
-    try { localStorage.setItem('lisn-lastplay', JSON.stringify({ queue: s.queue.slice(0, 300), queueIdx: s.queueIdx, current: s.current })) } catch { /* 配额 */ }
+    saveQueue(localStorage, s)
   }
 })
 
-// 调试/E2E:CDP 可通过 window.__store 驱动与检查应用状态(本地应用,常驻无害)
-;(window as any).__store = useStore
-;(window as any).__audio = getAudio()
-;(window as any).__getAudio = getAudio
-
-// ---- 播放中断自愈:设备切换/流断开/其它应用抢占后,原地重解析并断点续播 ----
-let recoverAttempt = 0
-let recoverInFlight: AbortSignal | null = null
-let intentionalLoadUntil = 0
-let lastPosSec = 0
-let stallStart = 0
-let lastPosChangeAt = 0
-let stableTimer: ReturnType<typeof setTimeout> | null = null
-let recoverTimer: ReturnType<typeof setTimeout> | null = null
-
-function resetRecovery(): void {
-  recoverAttempt = 0
-  recoverInFlight = null
-  if (stableTimer) clearTimeout(stableTimer)
-  if (recoverTimer) clearTimeout(recoverTimer)
-  stableTimer = null
-  recoverTimer = null
+// 本地开发和离线回归使用，打包版不暴露播放器内部引用。
+if (window.location?.protocol !== 'file:' || window.glass.devFixture) {
+  Object.assign(window, { __store: useStore, __audio: getAudio(), __getAudio: getAudio })
 }
 
-export function markIntentionalLoad(): void {
-  intentionalLoadUntil = Date.now() + 4000
-}
-
-/** 诊断上报:写入 userData/lisn.log(排查播放中断现场) */
-function diag(msg: string): void {
-  try { (window as any).glass?.diag?.('[audio] ' + msg) } catch { /* ignore */ }
-}
-
-;(() => {
-  const a = getAudio()
-  a.addEventListener('play', () => {
-    if (!wantsPlayback) { a.pause(); return }
-    if (!a.paused && loadedSongKey === useStore.getState().current?.key) useStore.setState({ playing: true })
-  })
-  a.addEventListener('pause', () => {
-    if (a.paused) useStore.setState({ playing: false })
-  })
-  a.addEventListener('timeupdate', () => {
-    if (a.currentTime !== lastPosSec) lastPosChangeAt = Date.now()
-    lastPosSec = a.currentTime
-    stallStart = 0
-  })
-  const recover = async (reason: string, signal = playbackRequest.signal, retry = false): Promise<void> => {
-    const st = useStore.getState()
-    if (!st.current || loadedSongKey !== st.current.key || !wantsPlayback || !playbackRequest.isCurrent(signal)) return
-    if (!retry && st.loading) return
-    if (recoverInFlight === signal) return
-    if (recoverAttempt >= 3) {
-      recoverAttempt = 0
-      useStore.getState().showToast('连续中断,已自动切换下一首')
-      useStore.getState().playNext()
-      return
-    }
-    recoverInFlight = signal
-    recoverAttempt++
-    const resumeAt = Math.max(0, lastPosSec - 1)
-    useStore.setState({ loading: true, playing: false })
-    useStore.getState().showToast(`播放被打断,正在恢复(${recoverAttempt}/3)…`)
-    try {
-      const res = await resolveStream(st.current)
-      if (!await loadStream(st.current, res.streamUrl, signal, resumeAt)) return
-      diag('recover#' + recoverAttempt + ' reason=' + reason + ' OK resumed at ' + a.currentTime.toFixed(1))
-      useStore.setState({ playing: true, loading: false, streamUrl: res.streamUrl, resolveInfo: res.resolveInfo })
-      if (stableTimer) clearTimeout(stableTimer)
-      stableTimer = setTimeout(() => { if (playbackRequest.isCurrent(signal)) recoverAttempt = 0 }, 30000)
-    } catch (e) {
-      if (!playbackRequest.isCurrent(signal)) return
-      diag('recover#' + recoverAttempt + ' FAIL ' + String(e).slice(0, 120))
-      recoverTimer = setTimeout(() => {
-        recoverTimer = null
-        if (playbackRequest.isCurrent(signal)) void recover(reason + '+', signal, true)
-      }, 2000)
-    } finally {
-      if (recoverInFlight === signal) recoverInFlight = null
-    }
-  }
-  a.addEventListener('waiting', () => diag('waiting pos=' + a.currentTime.toFixed(1) + ' ready=' + a.readyState))
-  a.addEventListener('playing', () => diag('playing pos=' + a.currentTime.toFixed(1)))
-  a.addEventListener('ended', () => {
-    diag('ended')
-    const state = useStore.getState()
-    if (wantsPlayback && !a.loop && !state.loading && loadedSongKey === state.current?.key) state.playNext()
-  })
-  a.addEventListener('emptied', () => diag('emptied'))
-  a.addEventListener('error', () => {
-    const st = useStore.getState()
-    diag('ERROR code=' + (a.error?.code ?? '?') + ' msg=' + (a.error?.message ?? '') + ' pos=' + a.currentTime.toFixed(1) +
-      ' ready=' + a.readyState + ' net=' + a.networkState + ' playing=' + st.playing + ' song=' + (st.current?.name ?? '-'))
-    // Assigning a new src clears media.error. A queued error from the old source
-    // must not recover the new track; a genuine early failure must still recover.
-    if (a.src && a.error && loadedSongKey === st.current?.key) void recover('error' + a.error.code)
-  })
-  a.addEventListener('abort', () => {
-    if (Date.now() < intentionalLoadUntil) return
-    const st = useStore.getState()
-    if (st.current && wantsPlayback) void recover('abort')
-  })
-  a.addEventListener('stalled', () => { stallStart = Date.now() })
-  // 位置看门狗:播放中位置超过 8s 不前进(流挂起/无事件静默冻结)即判定卡死并自愈
-  setInterval(() => {
-    if (stallStart && Date.now() - stallStart > 10000) { stallStart = 0; void recover('stalled') }
-    const st = useStore.getState()
-    if (!wantsPlayback || st.loading || recoverTimer) return
-    if (a.paused) return
-    if (lastPosChangeAt && Date.now() - lastPosChangeAt > 8000) {
-      lastPosChangeAt = Date.now() // 防重复触发
-      diag('WATCHDOG 位置停滞 >8s pos=' + a.currentTime.toFixed(1) + ' ready=' + a.readyState + ' net=' + a.networkState)
-      void recover('watchdog')
-    }
-  }, 3000)
-})()
+const playback: PlaybackController = new PlaybackController(getAudio(), useStore.getState, patch => useStore.setState(patch))

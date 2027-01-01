@@ -1,6 +1,8 @@
-import fs from 'node:fs'
+import { readState, writeState } from './stateFiles'
 
 export interface Settings {
+  pinnedProviderId?: string | null
+  reliablePlayback?: boolean
   downloadDir: string
   quality: '128k' | '320k' | 'flac'
   mode: 'auto' | 'manual'
@@ -11,30 +13,37 @@ export interface Settings {
   lyricSize?: number          // 全屏歌词字号 px(默认 16)
 }
 
+import { retired } from '../../shared/sourcePolicy'
+
 export class SettingsStore {
+  readonly retiredPin?: string
   data: Settings
   constructor(private file: string, defaultDownloadDir: string) {
-    let loaded: Partial<Settings> = {}
-    try { loaded = JSON.parse(fs.readFileSync(file, 'utf-8')) } catch { /* first run */ }
+    const loaded = readState<Partial<Settings>>(file) ?? {}
     // 默认值 + 已存字段整体合并(避免白名单漏字段导致设置不记忆)
     this.data = {
       downloadDir: defaultDownloadDir,
       quality: '320k',
+      reliablePlayback: true,
       mode: 'auto',
       intervalMs: 2500,
       autoCheckUpdates: true,
       playMode: 'loop',
       ...loaded
     }
-    this.save()
+    if (this.data.mode === 'manual' && retired.has(this.data.pinnedProviderId ?? '')) {
+      this.retiredPin = this.data.pinnedProviderId ?? undefined
+    }
+    if (this.retiredPin || this.data.mode !== 'manual' || !this.data.pinnedProviderId) {
+      this.data.mode = 'auto'
+      this.data.pinnedProviderId = null
+    }
   }
   get(): Settings { return this.data }
   patch(p: Partial<Settings>): Settings {
-    this.data = { ...this.data, ...p }
-    this.save()
+    const next = { ...this.data, ...p }
+    writeState(this.file, next)
+    this.data = next
     return this.data
-  }
-  private save(): void {
-    try { fs.writeFileSync(this.file, JSON.stringify(this.data, null, 2)) } catch { /* ignore */ }
   }
 }

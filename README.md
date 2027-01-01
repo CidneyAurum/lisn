@@ -1,14 +1,27 @@
 # 聆 LISN
 
-> 你的音乐,由此展开 · GitHub 免费音源聚合播放/下载器(Windows 桌面端)
+> 聆 LISN · 本地音乐与可选在线音源播放器（Windows 桌面端）
 
-聆 LISN 是一款本地音乐播放器,聚合多个免费公开音源:内置 GD 音乐台(网易/酷我)、lx-music 自定义源脚本、MusicFree 插件(酷我/酷狗/QQ/网易/咪咕)与通用 HTTP 模板音源,多源并发搜索、按序竞速解析,支持歌词、封面、下载与本地音乐库。
+支持本地音乐库、GD、LX 自定义脚本、MusicFree 插件与通用 HTTP 模板。可聚合搜索、浏览歌词和封面、保存歌单及下载已获授权的内容。第三方账号与服务由用户自行选择。
 
 ![icon](build/icon.png)
 
 > 主题:初音未来(vocaloid)配色与背景插画 · 背景画作为「千年」曲绘(asahi_kuroi),经夜色化与透明化处理,依 [piapro character license](https://piapro.jp/copyright/chara_license) 用于非商用,来源:[yande.re](https://yande.re/post/show/392630)
 
-## 功能(v0.1.3)
+## v0.1.10
+
+[下载 Windows 便携版、安装版或 ZIP](https://github.com/CidneyAurum/lisn/releases/tag/v0.1.10) · [核对 SHA-256](https://github.com/CidneyAurum/lisn/releases/download/v0.1.10/SHA256SUMS.txt)
+
+“音源中心”默认只显示已加载的来源。点击“启用五平台”接入网易云、QQ 音乐、酷我、酷狗和咪咕的社区插件。另有 9 个 LX 扩展和 9 个可按需启用的 MusicFree 插件。新插件在启用时下载并核对摘要。注册成功只说明接口兼容，完整曲目能否播放取决于来源、地区与授权。
+
+- 详见[音源清单与验证范围](SOURCES.md)。锁定到已移除来源的用户会恢复为自动选择。
+- 修复账号提示音被误记为成功播放的问题，保留真实短曲。首包迟到时可提前准备其他来源的地址。
+- 首页面板可继续上次播放，Ctrl K 聚焦搜索栏，歌曲行可收藏。最近播放保留本机最近 30 首。
+- 音源中心分别展示接口检测和实际播放反馈。点击音源名称可设置优先级、升级和回退。
+- 起播失败或断流时，会保留当前曲及队列。锁定模式等待用户选择，自动模式可更换音源并降级音质。
+- 开发与复测见 [播放维护说明](PLAYBACK.md)。本地打包使用 electron-builder 的 `--publish never`。
+
+## 基础功能
 
 - **同步歌词面板**:Dock 一键展开,随播放滚动、当前行高亮、点击行跳转
 - **全屏播放视图**(v0.1.3 新增):大封面 + 沉浸歌词 + 完整控制,Esc 退出
@@ -24,7 +37,7 @@
 - **多源解析**:质量链自动降级(flac→320k→128k)+ 音源顺序竞速,可手动锁定音源;健康度统计可视化
 - **音源即插件**:零代码 HTTP 模板 / lx-music 脚本(沙箱)/ MusicFree 插件(沙箱)即插即用,支持 GitHub 仓库在线升级与回滚
 - **播放**:本地流代理(断点续传 Range 支持)、歌词同步、封面懒加载
-- **下载**:串行队列防封 IP 节流,MP3 自动写入 ID3 标签与内嵌封面,歌词另存 .lrc
+- **下载**按队列依次执行,MP3 自动写入 ID3 标签与内嵌封面,歌词另存 .lrc
 - **歌单**:自建歌单、搜索结果一键保存
 
 ## 开发
@@ -33,15 +46,11 @@
 pnpm install
 pnpm dev        # 开发模式
 pnpm build      # 构建渲染/主进程
-pnpm dist       # 打包 Windows portable + zip(输出到 release/)
+pnpm dist       # 仅生成本地安装版、便携版和压缩包
 ```
 
 > 首次打包会从 npmmirror 拉取 Electron 二进制(见 electron-builder.yml)。
 
-## 图标
-
-`python scripts/gen-icon.py` 重新生成 `build/icon.ico`(electron-builder 自动拾取)。
-
 ## 免责声明
 
-本项目仅供个人学习与试听,音源均来自第三方公开接口,请于 24 小时内删除,支持正版。
+请使用自有或已获授权的本地音频和音源。第三方服务可用性及格式由提供方决定。

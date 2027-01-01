@@ -1,6 +1,8 @@
-import { ipcMain, dialog, shell, BrowserWindow } from 'electron'
+import { ipcMain, dialog, shell, BrowserWindow, app } from 'electron'
 import fs from 'node:fs'
+import { readState, writeState, libraryPath } from './stateFiles'
 import path from 'node:path'
+import type { PlaybackOptions, PlaybackReport } from '../../shared/playback'
 import { SourceRegistry } from './sources/registry'
 import { HttpSourceConfig } from './sources/http-generic'
 import { LxSourceManager } from './sources/lx-runner/manager'
@@ -25,61 +27,72 @@ export interface IpcDeps {
 }
 
 function loadTemplates(p: string): HttpSourceConfig[] {
-  try { return JSON.parse(fs.readFileSync(p, 'utf-8')).templates ?? [] } catch { return [] }
+  return readState<{ templates: HttpSourceConfig[] }>(p, 'templates')?.templates ?? []
 }
 function saveTemplates(p: string, templates: HttpSourceConfig[]): void {
-  fs.writeFileSync(p, JSON.stringify({ templates }, null, 2))
-}
-
-const DEFAULT_TEMPLATE: HttpSourceConfig = {
-  id: 'http-huibq',
-  name: 'Huibq 后端（HTTP 模板）',
-  urlTemplate: 'https://lxmusicapi.onrender.com/url/{source}/{songId}/{quality}',
-  headers: { 'X-Request-Key': 'share-v3' },
-  jsonPath: 'url',
-  platforms: ['kw', 'kg', 'tx', 'wy', 'mg'],
-  qualities: ['320k', '128k'],
-  enabled: false
+  writeState(p, { templates }, 'templates')
 }
 
 export function registerIpc(deps: IpcDeps): void {
   const { registry, lx, settings, downloads, mediaServer } = deps
 
   const rebuildAndBroadcast = () => {
-    let templates = loadTemplates(deps.templatesPath)
-    if (!templates.length) { templates = [DEFAULT_TEMPLATE]; saveTemplates(deps.templatesPath, templates) }
+    const templates = loadTemplates(deps.templatesPath)
     registry.rebuild(templates)
     deps.broadcast('sources:changed', sourcesSnapshot())
   }
 
   const sourcesSnapshot = () => ({
     providers: registry.snapshot(),
+    pinnedProviderId: settings.get().pinnedProviderId,
     mode: registry.mode,
-    lxEntries: lx.entries,
-    mfEntries: deps.mf?.entries ?? [],
-    templates: loadTemplates(deps.templatesPath),
+    lxEntries: lx.snapshot(),
+    mfEntries: deps.mf?.snapshot() ?? [],
+    templates: loadTemplates(deps.templatesPath).map(({ id, name, enabled }) => ({ id, name, enabled })),
     resolveOrder: lx.resolveOrder
   })
 
   // ---------- 搜索 / 播放 ----------
   ipcMain.handle('search:aggregate', (_e, keyword: string, page?: number) =>
     registry.search(String(keyword ?? '').trim(), Math.max(1, Number(page) || 1)))
-  ipcMain.handle('media:resolve', async (_e, payload: { song: Song; quality: string; pinnedProviderId?: string | null }) => {
-    const res = await registry.resolveUrl(payload.song, payload.quality, { pinnedProviderId: payload.pinnedProviderId })
-    return {
-      ...res,
-      streamUrl: mediaServer.streamUrlFor(res.url, {
-        songJson: JSON.stringify(payload.song),
-        quality: payload.quality,
-        pinned: payload.pinnedProviderId ?? null
+  const resolving = new Map<string, AbortController>()
+  ipcMain.handle('media:failure', (_event, streamUrl: string) => mediaServer.failureFor(streamUrl))
+  ipcMain.on('media:cancel', (event, id: string) => {
+    if (event.sender === deps.getWin()?.webContents) resolving.get(id)?.abort()
+  })
+  ipcMain.on('media:report', (event, report: PlaybackReport) => {
+    if (event.sender !== deps.getWin()?.webContents) return
+    registry.reportPlayback(report)
+    deps.broadcast('sources:changed', sourcesSnapshot())
+  })
+  ipcMain.handle('media:resolve', async (event, payload: {
+    song: Song; quality: string; pinnedProviderId?: string | null; options?: PlaybackOptions
+  }) => {
+    if (event.sender !== deps.getWin()?.webContents) throw new Error('播放窗口不可用')
+    const id = payload.options?.requestId
+    const controller = new AbortController()
+    if (id) resolving.set(id, controller)
+    try {
+      const { url, ...route } = await registry.resolveUrl(payload.song, payload.quality, {
+        ...payload.options, pinnedProviderId: payload.pinnedProviderId, signal: controller.signal
       })
-    }
+      controller.signal.throwIfAborted()
+      return { ...route, streamUrl: mediaServer.streamUrlFor(url, {
+        requestId: id, providerId: route.providerId, quality: route.quality, expectedMs: payload.song.durationMs,
+        hasAlternative: route.hasAlternative
+      }) }
+    } catch (error) {
+      // 主动切歌时，渲染端已经取消等待，避免 Electron 将正常取消写成调用异常。
+      if (controller.signal.aborted || payload.options?.standby) return null
+      throw error
+    } finally { if (id) resolving.delete(id) }
   })
   ipcMain.handle('media:pic', (_e, song: Song) => registry.getPic(song))
   ipcMain.handle('media:lyric', (_e, song: Song) => {
     // 本地文件:只认同名 .lrc 或 ID3 内嵌歌词,避免错配在线歌词
     if (song.key?.startsWith('local:')) {
-      const fp = song.key.slice('local:'.length)
+      let fp: string
+      try { fp = libraryPath(settings.get().downloadDir, song.key.slice('local:'.length)) } catch { return null }
       try {
         const lrcPath = fp.replace(/\.(mp3|flac)$/i, '.lrc')
         if (fs.existsSync(lrcPath)) return fs.readFileSync(lrcPath, 'utf-8')
@@ -105,8 +118,9 @@ export function registerIpc(deps: IpcDeps): void {
 
   // ---------- 音源中心 ----------
   ipcMain.handle('sources:snapshot', () => sourcesSnapshot())
-  ipcMain.handle('sources:setLxEnabled', (_e, payload: { id: string; enabled: boolean }) => {
+  ipcMain.handle('sources:setLxEnabled', async (_e, payload: { id: string; enabled: boolean }) => {
     lx.setEnabled(payload.id, payload.enabled)
+    if (payload.enabled) await lx.reload(payload.id)
     rebuildAndBroadcast()
     return sourcesSnapshot()
   })
@@ -115,8 +129,9 @@ export function registerIpc(deps: IpcDeps): void {
     rebuildAndBroadcast()
     return sourcesSnapshot()
   })
-  ipcMain.handle('sources:setMfEnabled', (_e, payload: { id: string; enabled: boolean }) => {
+  ipcMain.handle('sources:setMfEnabled', async (_e, payload: { id: string; enabled: boolean }) => {
     deps.mf?.setEnabled(payload.id, payload.enabled)
+    if (payload.enabled) await deps.mf?.reload(payload.id)
     rebuildAndBroadcast()
     return sourcesSnapshot()
   })
@@ -147,11 +162,10 @@ export function registerIpc(deps: IpcDeps): void {
     rebuildAndBroadcast()
     return results
   })
-  ipcMain.handle('sources:rollback', (_e, id: string) => {
-    const r = lx.rollback(id)
-    void lx.reload(id)
+  ipcMain.handle('sources:rollback', async (_e, id: string) => {
+    const r = id.startsWith('mf:') ? await deps.mf?.rollback(id.slice(3)) : await lx.rollback(id.replace(/^lx:/, ''))
     rebuildAndBroadcast()
-    return r
+    return r ?? { ok: false, detail: '插件尚未就绪' }
   })
   ipcMain.handle('sources:addScript', async (_e, payload: { name: string; url: string }) => {
     const r = await lx.addCustom(payload.name, payload.url)
@@ -160,7 +174,7 @@ export function registerIpc(deps: IpcDeps): void {
   })
   ipcMain.handle('sources:addHttp', (_e, config: HttpSourceConfig) => {
     const templates = loadTemplates(deps.templatesPath)
-    templates.push({ ...DEFAULT_TEMPLATE, ...config })
+    templates.push({ jsonPath: 'url', qualities: ['320k', '128k'], ...config })
     saveTemplates(deps.templatesPath, templates)
     rebuildAndBroadcast()
     return { ok: true, detail: '已添加 HTTP 音源模板' }
@@ -172,15 +186,22 @@ export function registerIpc(deps: IpcDeps): void {
     rebuildAndBroadcast()
     return sourcesSnapshot()
   })
-  ipcMain.handle('sources:setMode', (_e, mode: 'auto' | 'manual') => {
-    registry.mode = mode
-    settings.patch({ mode })
+  ipcMain.handle('sources:setMode', (_e, mode: 'auto' | 'manual', id?: string | null) => {
+    const pinnedProviderId = mode === 'manual' ? id ?? null : null
+    if (pinnedProviderId && !registry.providers.some(p => p.id === pinnedProviderId)) throw new Error('该音源尚未就绪')
+    registry.mode = pinnedProviderId ? 'manual' : 'auto'
+    settings.patch({ mode: registry.mode, pinnedProviderId })
     deps.broadcast('sources:changed', sourcesSnapshot())
     return sourcesSnapshot()
   })
 
   // ---------- 自建歌单 ----------
   ipcMain.handle('pl:list', () => deps.playlists.list())
+  ipcMain.handle('pl:like', (_e, song: Song) => {
+    const liked = deps.playlists.toggleLike(song)
+    deps.broadcast('playlists:changed', deps.playlists.list())
+    return liked
+  })
   ipcMain.handle('pl:create', (_e, name: string) => {
     const pl = deps.playlists.create(name)
     deps.broadcast('playlists:changed', deps.playlists.list())
@@ -221,7 +242,7 @@ export function registerIpc(deps: IpcDeps): void {
   })
 
   // ---------- 设置 / 本地库 / 系统 ----------
-  ipcMain.handle('settings:get', () => settings.get())
+  ipcMain.handle('settings:get', () => ({ ...settings.get(), retiredPin: settings.retiredPin }))
   ipcMain.handle('settings:patch', (_e, p: Partial<SettingsAll>) => {
     const next = settings.patch(p)
     if (p.mode) registry.mode = p.mode
@@ -239,21 +260,23 @@ export function registerIpc(deps: IpcDeps): void {
       for (const f of fs.readdirSync(dir)) {
         const full = path.join(dir, f)
         if (!fs.statSync(full).isFile()) continue
-        const m = f.match(/^(.+) - (.+)\.(mp3|flac)$/i)
+        const m = f.match(/^(?:(.+?) - )?(.+)\.(mp3|flac)$/i)
         if (!m) continue
         const st = fs.statSync(full)
-        out.push({ filePath: full, artist: m[1], name: m[2], isFlac: m[3].toLowerCase() === 'flac', size: st.size, mtime: st.mtimeMs })
+        if (st.size > 0) out.push({ filePath: full, artist: m[1] || '未知歌手', name: m[2], isFlac: m[3].toLowerCase() === 'flac', size: st.size, mtime: st.mtimeMs })
       }
     } catch { /* 目录不存在 */ }
     out.sort((a, b) => b.mtime - a.mtime)
     return { dir, files: out }
   })
   ipcMain.handle('app:openPath', (_e, p: string) => {
-    if (fs.existsSync(p) && fs.statSync(p).isFile()) shell.showItemInFolder(p)
-    else void shell.openPath(p)
+    const dir = settings.get().downloadDir
+    if (p === dir && fs.existsSync(dir) && fs.statSync(dir).isDirectory()) return shell.openPath(dir)
+    if (downloads.queue.some(item => item.status === 'completed' && item.filePath === p)) return shell.showItemInFolder(p)
+    shell.showItemInFolder(libraryPath(dir, p))
   })
-  ipcMain.handle('app:localStreamUrl', (_e, p: string) => mediaServer.localUrlFor(p))
-  ipcMain.handle('app:version', () => '0.1.0')
+  ipcMain.handle('app:localStreamUrl', (_e, p: string) => mediaServer.localUrlFor(libraryPath(settings.get().downloadDir, p)))
+  ipcMain.handle('app:version', () => app.getVersion())
 
   // ---------- 窗口控制 ----------
   ipcMain.on('win:minimize', () => deps.getWin()?.minimize())

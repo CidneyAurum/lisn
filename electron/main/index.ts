@@ -8,6 +8,8 @@ import { MediaServer } from './mediaServer'
 import { DownloadManager } from './downloader'
 import { PlaylistStore } from './playlists'
 import { registerIpc } from './ipc'
+import { readState } from './stateFiles'
+import type { HttpSourceConfig } from './sources/http-generic'
 
 let win: BrowserWindow | null = null
 let quitting = false
@@ -25,11 +27,11 @@ let limbusOverlay: BrowserWindow | null = null
 
 // lx 沙箱内脚本的异步网络失败（如 ikun 启动自检）可能产生未处理 rejection——只记日志，不影响应用
 process.on('unhandledRejection', (reason) => {
-  console.warn('[unhandledRejection]', String(reason).slice(0, 200))
+  diagLog('[unhandledRejection] ' + (reason instanceof Error ? reason.name : 'unknown'))
 })
 // 未捕获异常同样兜底（如 AbortSignal 超时）：记日志不弹 GUI 错误框，避免打扰
 process.on('uncaughtException', (err) => {
-  console.error('[uncaughtException]', err?.stack ?? String(err))
+  diagLog('[uncaughtException] ' + (err instanceof Error ? err.name : 'unknown'))
 })
 
 function loadBounds(): { width: number; height: number; x?: number; y?: number } {
@@ -45,9 +47,17 @@ function loadBounds(): { width: number; height: number; x?: number; y?: number }
 export function diagLog(line: string): void {
   try {
     const f = path.join(app.getPath('userData'), 'lisn.log')
-    fs.appendFileSync(f, new Date().toISOString() + ' ' + line + '\n')
+    if (fs.existsSync(f) && fs.statSync(f).size > 2 * 1024 * 1024) fs.renameSync(f, f + '.previous')
+    const message = line.replace(/https?:\/\/[^\s]+/gi, '[url]').replace(/[\r\n]+/g, ' ').slice(0, 400)
+    fs.appendFileSync(f, new Date().toISOString() + ' ' + message + '\n')
   } catch { /* ignore */ }
 }
+
+app.on('web-contents-created', (_event, content) => {
+  content.setWindowOpenHandler(() => ({ action: 'deny' }))
+  content.on('will-navigate', event => event.preventDefault())
+  content.on('will-attach-webview', event => event.preventDefault())
+})
 
 function createWindow(): void {
   const bounds = loadBounds()
@@ -63,9 +73,10 @@ function createWindow(): void {
     icon: path.join(app.getAppPath(), 'build/icon.png'),
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
+      additionalArguments: app.isPackaged ? [] : ['--lisn-devtools-fixture'],
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false
+      sandbox: true
     }
   })
   win.once('ready-to-show', () => win?.show())
@@ -129,7 +140,7 @@ app.whenReady().then(async () => {
   const templatesPath = path.join(sourcesDir, 'http-templates.json')
 
   const settings = new SettingsStore(path.join(userData, 'settings.json'), path.join(app.getPath('music'), 'GlassMusic'))
-  const mediaServer = new MediaServer()
+  const mediaServer = new MediaServer({ onDiagnostic: message => diagLog('[media] ' + message) })
   await mediaServer.start()
   diagLog('[media] proxy port=' + mediaServer.port)
   diagLog('[app] start version=' + app.getVersion() + ' build=' + new Date().toISOString().slice(0, 10) + ' features=proxy-reconnect,watchdog,diag')
@@ -140,17 +151,10 @@ app.whenReady().then(async () => {
   await mf.init()
   const registry = new SourceRegistry(lx, mf)
   registry.mode = settings.get().mode
-  // 流代理:上游反复失败时自动重新解析换源
-  mediaServer.freshUrlProvider = async (songJson, quality, pinned) => {
-    try {
-      const r = await registry.resolveUrl(JSON.parse(songJson), quality, { pinnedProviderId: pinned ?? undefined })
-      diagLog('[media] freshUrl for retry ok')
-      return r.url
-    } catch (e) {
-      diagLog('[media] freshUrl failed: ' + String(e).slice(0, 80))
-      return null
-    }
-  }
+  // 窗口可见前先注册内置和本地模板源；插件就绪后再补充。
+  const templatesForPlayback = () => readState<{ templates: HttpSourceConfig[] }>(templatesPath, 'templates')?.templates ?? []
+  registry.rebuild(templatesForPlayback())
+  app.once('before-quit', () => mediaServer.stop())
 
   const broadcast = (channel: string, payload: any) => win?.webContents.send(channel, payload)
   const downloads = new DownloadManager(registry, settings, broadcast)
@@ -193,7 +197,7 @@ app.whenReady().then(async () => {
         alwaysOnTop: true, skipTaskbar: true, resizable: false,
         webPreferences: {
           preload: path.join(__dirname, '../preload/index.js'),
-          contextIsolation: true, nodeIntegration: false, sandbox: false
+          contextIsolation: true, nodeIntegration: false, sandbox: true
         }
       })
       limbusOverlay = ow
@@ -249,17 +253,22 @@ app.whenReady().then(async () => {
   }
 
   // 音源脚本加载（与窗口并行展示 UI）
-  void Promise.all([lx.loadAll(), mf.loadAll()]).then(([lxR, mfR]) => {
-    let templates: any[] = []
-    try { templates = JSON.parse(fs.readFileSync(templatesPath, 'utf-8')).templates ?? [] } catch { /* ignore */ }
+  const refreshSources = () => {
+    const templates = templatesForPlayback()
     registry.rebuild(templates)
     broadcast('sources:changed', {
-      providers: registry.snapshot(), mode: registry.mode,
-      lxEntries: lx.entries, mfEntries: mf.entries, templates, resolveOrder: lx.resolveOrder
+      providers: registry.snapshot(), mode: registry.mode, pinnedProviderId: settings.get().pinnedProviderId,
+      lxEntries: lx.snapshot(), mfEntries: mf.snapshot(),
+      templates: templates.map(({ id, name, enabled }) => ({ id, name, enabled })), resolveOrder: lx.resolveOrder
     })
+  }
+  void Promise.all([lx.loadAll(refreshSources), mf.loadAll(refreshSources)]).then(([lxR, mfR]) => {
     console.log('[sources] lx loaded:', JSON.stringify(lxR.ok), 'failed:', JSON.stringify(lxR.failed))
     console.log('[sources] mf loaded:', JSON.stringify(mfR.ok), 'failed:', JSON.stringify(mfR.failed))
-    if (settings.get().autoCheckUpdates) { void lx.checkUpdates(); void mf.checkUpdates() }
+    if (settings.get().autoCheckUpdates) {
+      void lx.refreshReviewedSnapshot().then(changed => { if (changed) refreshSources() })
+      void Promise.allSettled([lx.checkUpdates(), mf.checkUpdates()]).then(refreshSources)
+    }
   })
 })
 

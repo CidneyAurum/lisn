@@ -1,0 +1,83 @@
+[
+  {
+    "id": "pack-xinghai",
+    "name": "星海",
+    "version": "v3.2.12",
+    "repo": "cdyUuu/lx-music-xinghai-source",
+    "file": "xinghai-music-source.js",
+    "revision": "d53fac9f92091e01bd9fdd2d105a5877dac7ffae",
+    "sha256": "294a268ab933edfcd5f4f94d3062a972695f473dcdff17125e7367f41fa2bedc"
+  },
+  {
+    "id": "pack-feichangdao",
+    "name": "非常刀",
+    "version": "v5",
+    "repo": "pdone/lx-music-source",
+    "file": "feichangdao/latest.js",
+    "revision": "d078706ccc26956d9141044c6e5195ba8e833958",
+    "sha256": "49486cab064e64d5ad63723e670c44ee55eadadcc790ccf493351fbde64284d7"
+  },
+  {
+    "id": "pack-fish",
+    "name": "Fish Music",
+    "version": "1.10.1",
+    "repo": "pdone/lx-music-source",
+    "file": "fish/latest.js",
+    "revision": "d078706ccc26956d9141044c6e5195ba8e833958",
+    "sha256": "0324d943d4306937400567288608b03d892e7fad7d904fc83d86f86186d5b9af"
+  },
+  {
+    "id": "pack-jiexiang",
+    "name": "杰翔",
+    "version": "2.4.8",
+    "repo": "pdone/lx-music-source",
+    "file": "jiexiang/latest.js",
+    "revision": "d078706ccc26956d9141044c6e5195ba8e833958",
+    "sha256": "088bb5d6daf0b416c01e90fe6ba011936f141ee90f11fe7aed0fd3c5b00ef563"
+  },
+  {
+    "id": "pack-suyin",
+    "name": "溯音",
+    "version": "v1",
+    "repo": "pdone/lx-music-source",
+    "file": "suyin/latest.js",
+    "revision": "d078706ccc26956d9141044c6e5195ba8e833958",
+    "sha256": "d10c9c28823b5c2ce4e3fef3b25b8ff16d2d165bd0883e2b866900ef7c0dc0ee"
+  },
+  {
+    "id": "pack-xinglan",
+    "name": "星澜",
+    "version": "v4.0.2",
+    "repo": "pdone/lx-music-source",
+    "file": "xinglan/latest.js",
+    "revision": "d078706ccc26956d9141044c6e5195ba8e833958",
+    "sha256": "d186346cec8f813dc447bebcc4d5a29a5ad41f62c90102edb196d67cc870eaf2"
+  },
+  {
+    "id": "pack-helloworld",
+    "name": "Hello World",
+    "version": "260925",
+    "repo": "pdone/lx-music-source",
+    "file": "helloworld/latest.js",
+    "revision": "d078706ccc26956d9141044c6e5195ba8e833958",
+    "sha256": "12d7a289647b4f4ff8b94d4b27d06a55b7ca9b9be6ac89c602cac2052eced723"
+  },
+  {
+    "id": "pack-yuningxi",
+    "name": "玉宁熙",
+    "version": "v1.2.5",
+    "repo": "pdone/lx-music-source",
+    "file": "yuningxi/latest.js",
+    "revision": "d078706ccc26956d9141044c6e5195ba8e833958",
+    "sha256": "5dd4752c16c17f7bab45dccf87dcd3f3c2a6e251e62bad68bde9554bfd275f79"
+  },
+  {
+    "id": "pack-doubao",
+    "name": "豆包定制",
+    "version": "11.11",
+    "repo": "pdone/lx-music-source",
+    "file": "doubao/latest.js",
+    "revision": "d078706ccc26956d9141044c6e5195ba8e833958",
+    "sha256": "c630fa29c6f7f1b7edd6b7a17b0e122cae475161d1e055d5082a8a250197f1c2"
+  }
+]

@@ -1,6 +1,9 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { ScriptSlots } from '../scriptSlots'
+import { readState, writeState } from '../../stateFiles'
 import { MusicFreeHost } from './host'
+import { matchSong, reviewedPlugins, trackId, verifyPlugin } from './subscription'
 import { SourceProvider, Song, SongOrigin, Platform, markOk, markFail, withTimeout } from '../spi'
 
 export interface MfSourceEntry {
@@ -55,26 +58,30 @@ interface MfConfig { entries: MfSourceEntry[] }
 
 export class MusicFreeManager {
   entries: MfSourceEntry[] = []
-  hosts = new Map<string, MusicFreeHost>()
-
-  constructor(private dir: string) {}
+  private slots: ScriptSlots<MusicFreeHost>
+  get hosts() { return this.slots.active }
+  constructor(private dir: string) { this.slots = new ScriptSlots<MusicFreeHost>(dir, 'mf-') }
+  snapshot() { return this.entries.map(e => ({ ...e, ...this.slots.status(e.id) })) }
 
   private configPath(): string { return path.join(this.dir, 'mf-config.json') }
-  private scriptPath(id: string): string { return path.join(this.dir, 'scripts', 'mf-' + id + '.js') }
 
   async init(): Promise<void> {
     fs.mkdirSync(path.join(this.dir, 'scripts'), { recursive: true })
-    let cfg: MfConfig | null = null
-    try { cfg = JSON.parse(fs.readFileSync(this.configPath(), 'utf-8')) } catch { /* first run */ }
+    const cfg = readState<MfConfig>(this.configPath(), 'entries')
     this.entries = cfg?.entries?.length ? cfg.entries : JSON.parse(JSON.stringify(DEFAULT_MF_SOURCES))
     for (const d of DEFAULT_MF_SOURCES) {
       if (!this.entries.some(e => e.id === d.id)) this.entries.push(JSON.parse(JSON.stringify(d)))
+    }
+    for (const plugin of reviewedPlugins) {
+      const old = this.entries.find(e => e.id === plugin.id)
+      if (old) Object.assign(old, plugin, {enabled:old.enabled})
+      else this.entries.push({...plugin})
     }
     this.save()
   }
 
   private save(): void {
-    fs.writeFileSync(this.configPath(), JSON.stringify({ entries: this.entries }, null, 2))
+    writeState(this.configPath(), { entries: this.entries }, 'entries')
   }
 
   private async fetchCode(entry: MfSourceEntry): Promise<string> {
@@ -85,50 +92,43 @@ export class MusicFreeManager {
         const res = await withTimeout(fetch(u, { headers: { 'User-Agent': 'GlassMusic/0.1' }, signal: AbortSignal.timeout(15000) }), 16000)
         if (!res.ok) throw new Error('HTTP ' + res.status)
         const text = await res.text()
-        if (text.length < 40) throw new Error('内容无效')
+        if (text.length < 40 || text.length > 2*1024*1024) throw new Error('内容无效')
+        verifyPlugin(entry.id,text)
         return text
       } catch (e) { lastErr = e }
     }
     throw lastErr instanceof Error ? lastErr : new Error(String(lastErr))
   }
 
-  async loadAll(): Promise<{ ok: string[]; failed: { id: string; err: string }[] }> {
+  async loadAll(onReady?: () => void): Promise<{ ok: string[]; failed: { id: string; err: string }[] }> {
     const ok: string[] = []
     const failed: { id: string; err: string }[] = []
-    for (const entry of this.entries) {
-      if (!entry.enabled) continue
-      try {
-        let code = this.readCached(entry.id)
-        if (!code || code.length < 40) {
-          code = await this.fetchCode(entry)
-          fs.writeFileSync(this.scriptPath(entry.id), code)
-        }
-        const host = new MusicFreeHost({ id: entry.id, name: entry.name })
-        host.load(code)
-        this.hosts.set(entry.id, host)
-        ok.push(entry.id)
-      } catch (e) {
-        failed.push({ id: entry.id, err: e instanceof Error ? e.message : String(e) })
+    const pending = this.entries.filter(e => e.enabled && !this.hosts.has(e.id))
+    const worker = async () => {
+      while (pending.length) {
+        const entry = pending.shift()!
+        if (!entry.enabled) continue
+        const r = await this.reload(entry.id)
+        if (r.ok) ok.push(entry.id)
+        else failed.push({ id: entry.id, err: r.detail })
+        onReady?.()
       }
     }
+    await Promise.all([worker(), worker()])
     return { ok, failed }
-  }
-
-  private readCached(id: string): string | null {
-    try { return fs.readFileSync(this.scriptPath(id), 'utf-8') } catch { return null }
   }
 
   setEnabled(id: string, enabled: boolean): void {
     const e = this.entries.find(x => x.id === id)
     if (!e) return
     e.enabled = enabled
-    if (!enabled) this.hosts.delete(id)
+    if (!enabled) this.slots.disable(id)
     this.save()
   }
 
   async checkUpdates(): Promise<void> {
     for (const entry of this.entries) {
-      if (!entry.repo) continue
+      if (!entry.repo || !entry.enabled) continue
       try {
         const u = 'https://api.github.com/repos/' + entry.repo + '/commits?path=' + encodeURIComponent(entry.file) + '&per_page=1'
         const res = await withTimeout(fetch(u, { headers: { 'User-Agent': 'GlassMusic/0.1', Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(10000) }), 11000)
@@ -140,37 +140,40 @@ export class MusicFreeManager {
     this.save()
   }
 
-  async upgrade(id: string): Promise<{ ok: boolean; detail: string }> {
-    const entry = this.entries.find(e => e.id === id)
-    if (!entry) return { ok: false, detail: '未知音源 ' + id }
+  private async change(id: string, action: 'load' | 'upgrade' | 'rollback') {
+    const entry = this.entries.find(e => e.id === id && e.enabled)
+    if (!entry) return { ok: false, detail: '请先启用音源' }
     try {
-      const code = await this.fetchCode(entry)
-      const old = this.readCached(id)
-      const backupDir = path.join(this.dir, 'backup')
-      fs.mkdirSync(backupDir, { recursive: true })
-      if (old) fs.writeFileSync(path.join(backupDir, 'mf-' + id + '.' + Date.now() + '.js'), old)
-      fs.writeFileSync(this.scriptPath(id), code)
-      const host = new MusicFreeHost({ id, name: entry.name })
-      host.load(code)
-      this.hosts.set(id, host)
-      entry.remoteDate = new Date().toISOString()
+      const host = await this.slots.install(id, action, () => this.fetchCode(entry), async code => {
+        verifyPlugin(id,code)
+        const candidate = new MusicFreeHost({ id, name: entry.name })
+        try { candidate.load(code); return candidate }
+        catch (error) { candidate.dispose(); throw error }
+      })
+      entry.version = host.plugin?.version
       this.save()
-      return { ok: true, detail: '已升级到最新' }
-    } catch (e) {
-      return { ok: false, detail: e instanceof Error ? e.message : String(e) }
+      return { ok: true, detail: action === 'rollback' ? '已恢复上一版本' : '已加载并验证插件接口' }
+    } catch {
+      return { ok: false, detail: this.hosts.has(id) ? '更新失败，保留当前插件' : '插件未就绪，请检查脚本或回退' }
     }
   }
+
+  upgrade(id: string) { return this.change(id, 'upgrade') }
+  rollback(id: string) { return this.change(id, 'rollback') }
+  reload(id: string) { return this.change(id, 'load') }
 
   providerFor(entry: MfSourceEntry): SourceProvider | null {
     const host = this.hosts.get(entry.id)
     if (!host) return null
     const self = this
     const platform = entry.platform as Platform
+    const fromSubscription = entry.id.startsWith('sub-') && reviewedPlugins.some(e=>e.id===entry.id)
     const provider: SourceProvider = {
       id: 'mf:' + entry.id,
       name: entry.name,
       kind: 'musicfree-plugin',
-      caps: { platforms: [platform], qualities: ['320k', '128k'], supportsSearch: true },
+      caps: { platforms: [platform], qualities: ['320k', '128k'], supportsSearch: true,
+        canMatchLegacy:fromSubscription },
       health: { status: 'ok', okCount: 0, failCount: 0 },
       async search(keyword: string, page: number): Promise<Song[]> {
         const h = self.hosts.get(entry.id)
@@ -186,8 +189,9 @@ export class MusicFreeManager {
             const artist = String(it.artist ?? '未知歌手')
             const origin: SongOrigin = {
               providerId: provider.id, platform,
-              songId: String(it.id ?? ''),
-              hash: platform === 'kg' ? String(it.id ?? '') : undefined,
+              songId: trackId(it,platform),
+              hash: platform === 'kg' ? trackId(it,platform) : undefined,
+              copyrightId: platform === 'mg' ? trackId(it,platform) : undefined,
               extra: { mfItem: it }
             }
             if (!origin.songId) continue
@@ -203,11 +207,15 @@ export class MusicFreeManager {
           return out
         } catch (e) { markFail(provider, e); return [] }
       },
-      async resolveUrl(origin: SongOrigin, quality: string): Promise<string> {
+      async resolveUrl(origin: SongOrigin, quality: string, song?: Song): Promise<string> {
         const h = self.hosts.get(entry.id)
         if (!h) throw new Error('插件未加载: ' + entry.id)
-        const item = (origin.extra as any)?.mfItem
-        if (!item) throw new Error('缺少插件歌曲数据（请重新搜索）')
+        let item = origin.providerId === provider.id ? origin.extra?.mfItem : undefined
+        if (!item && fromSubscription && song && platform === origin.platform) {
+          const r = await h.searchMusic(song.name+' '+song.artist,1,platform)
+          item = matchSong(r.items,origin,song)
+        }
+        if (!item) throw new Error('缺少与当前曲目匹配的插件条目')
         // MusicFree quality: low=128k standard=192? high=320k super=flac —— 映射到插件语义
         const q = quality === 'flac' ? 'super' : quality === '320k' ? 'high' : 'low'
         const t0 = Date.now()
@@ -229,7 +237,7 @@ export class MusicFreeManager {
           return { ok: r.items.length > 0, detail: '搜索返回 ' + r.items.length + ' 条' }
         } catch (e) { return { ok: false, detail: String(e) } }
       },
-      dispose: () => { self.hosts.delete(entry.id) }
+      dispose: () => self.slots.disable(entry.id)
     }
     return provider
   }

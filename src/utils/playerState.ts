@@ -36,13 +36,15 @@ export function mergeSearchPage(previous: Song[], incoming: Song[]): Song[] {
     }
     const old = songs[index]
     const origins = old.origins.slice()
-    const known = new Set(origins.map(origin => origin.platform + ':' + origin.songId))
+    const idFor = (origin: Song['origins'][number]) => JSON.stringify([origin.providerId, origin.platform, origin.songId])
+    const known = new Set(origins.map(idFor))
     for (const origin of song.origins) {
-      const id = origin.platform + ':' + origin.songId
+      const id = idFor(origin)
       if (!known.has(id)) { known.add(id); origins.push(origin) }
     }
-    if (origins.length !== old.origins.length || (!old.picUrl && song.picUrl) || (!old.album && song.album)) {
-      songs[index] = { ...old, origins, picUrl: old.picUrl || song.picUrl, album: old.album || song.album }
+    if (origins.length !== old.origins.length || (!old.picUrl && song.picUrl) || (!old.album && song.album) || (!old.durationMs && song.durationMs)) {
+        songs[index] = { ...old, origins, picUrl: old.picUrl || song.picUrl, album: old.album || song.album,
+          durationMs: old.durationMs || song.durationMs }
     }
   }
   return songs
@@ -74,7 +76,7 @@ export function waitForMetadata(audio: HTMLAudioElement, signal: AbortSignal, ti
     const onMetadata = () => finish(true)
     const onError = () => finish(false)
     const onAbort = () => finish(false)
-    const timer = setTimeout(() => finish(true), timeoutMs)
+    const timer = setTimeout(() => finish(false), timeoutMs)
     audio.addEventListener('loadedmetadata', onMetadata)
     audio.addEventListener('error', onError)
     signal.addEventListener('abort', onAbort, { once: true })

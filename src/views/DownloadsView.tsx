@@ -74,7 +74,11 @@ export function DownloadsView(): JSX.Element {
                   <RotateCcw size={15} />
                 </button>
               )}
-              {item.status !== 'downloading' && (
+              {['waiting', 'resolving', 'downloading'].includes(item.status) ? (
+                <button className="icon-btn" title="取消任务" onClick={() => void window.glass.cancelDl(item.id)}>
+                  <X size={16} />
+                </button>
+              ) : (
                 <button className="icon-btn" title="移除" onClick={() => void window.glass.removeDl(item.id)}>
                   <X size={15} />
                 </button>

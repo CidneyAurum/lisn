@@ -1,4 +1,5 @@
-import { useEffect } from 'react'
+import { useEffect, useMemo } from 'react'
+import { LikeButton } from '../components/LikeButton'
 import { Play, FolderOpen, Library, RefreshCw } from 'lucide-react'
 import { useStore } from '../stores/store'
 import { getAudio } from '../stores/store'
@@ -15,8 +16,10 @@ export function LibraryView(): JSX.Element {
 
   useEffect(() => { void refreshLibrary() }, [refreshLibrary])
 
-  const playLocalFile = useStore(s => s.playLocalFile)
-  const playLocal = (filePath: string, name: string, artist: string) => { void playLocalFile(filePath, name, artist) }
+  const songs = useMemo(() => library?.files.map(f => ({
+    key: 'local:' + f.filePath, name: f.name, artist: f.artist, origins: []
+  })) ?? [], [library])
+  const playLocal = (i: number) => { void useStore.getState().play(songs[i], songs) }
 
   if (!library?.files.length) {
     return (
@@ -44,11 +47,11 @@ export function LibraryView(): JSX.Element {
         </button>
       </div>
       <div className="song-list">
-        {library.files.map(f => (
-          <div key={f.filePath} className="song-row" onDoubleClick={() => playLocal(f.filePath, f.name, f.artist)}>
+        {library.files.map((f, i) => (
+          <div key={f.filePath} className="song-row" onDoubleClick={e => { if (!(e.target as Element).closest('button')) playLocal(i) }}>
             <div className="song-idx" />
             <div className="song-cover" style={{ borderRadius: 10 }}>
-              <Play size={14} onClick={() => playLocal(f.filePath, f.name, f.artist)} style={{ cursor: 'pointer' }} />
+              <button className="icon-btn" title="播放" onClick={() => playLocal(i)}><Play size={16} /></button>
             </div>
             <div>
               <div className="song-name">{f.name}</div>
@@ -59,6 +62,7 @@ export function LibraryView(): JSX.Element {
               <span className="src-badge">{f.isFlac ? 'FLAC' : 'MP3'}</span>
             </div>
             <div className="song-actions">
+              <LikeButton song={songs[i]} />
               <button className="icon-btn" title="打开所在位置" onClick={() => void window.glass.openPath(f.filePath)}>
                 <FolderOpen size={15} />
               </button>

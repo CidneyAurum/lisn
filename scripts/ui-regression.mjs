@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createServer } from 'node:http'
-import { access, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { access, mkdtemp, readFile, rm, mkdir, writeFile } from 'node:fs/promises'
 import { dirname, extname, join, resolve, sep, basename } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
@@ -75,7 +75,16 @@ function installFixtures() {
   const daily = [makeSong('daily-a'), makeSong('daily-b')]
   const custom = { id: 'custom-one', name: '离线自建歌单', createdAt: 1, songs: [makeSong('custom-a')] }
   const settings = { quality: '320k', playMode: 'loop', mode: 'auto', intervalMs: 2500, autoCheckUpdates: false, downloadDir: 'offline' }
-  const sources = { providers: [], mode: 'auto', lxEntries: [], mfEntries: [], templates: [], resolveOrder: [] }
+  const sources = {
+    providers: [
+      { id: 'offline', name: '本机测试音源', kind: 'http-api', health: { status: 'ok', lastPlaybackOk: 10, playbackOk: 3 }, caps: { platforms: ['kw'], qualities: ['320k','128k'] } },
+      { id: 'lx:second', name: '备用音源', kind: 'lx-script', health: { status: 'ok', lastPlaybackFailure: 30, playbackFailures: 1 }, caps: { platforms: ['kw','wy'], qualities: ['flac','320k','128k'] } },
+      { id: 'gd', name: '内置音源', kind: 'gd', health: { status: 'ok' }, caps: { platforms: ['kw','wy'], qualities: ['320k','128k'] } }
+    ],
+    mode: 'auto', lxEntries: [{id:'second',name:'备用音源',enabled:true,canRollback:true,localVersion:'1.2'}],
+    mfEntries: [{id:'extra',name:'已关闭的插件',enabled:false}], templates: [{id:'offline',name:'本机测试音源',enabled:true}], resolveOrder: []
+  }
+  const favorites = { id: 'lisn-favorites', name: '我的收藏', songs: [] }
   const cover = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="#39c5bb"/></svg>')
   const mock = window.__mock = {
     makeSong, search, daily, custom, calls: [], unhandled: [], holdLyrics: new Set(), holdResolve: new Set(),
@@ -96,17 +105,28 @@ function installFixtures() {
   const noOpSubscription = () => () => {}
   const api = {
     getSettings: async () => ({ ...settings }),
+    setMode: async (mode, pinnedProviderId) => {
+      Object.assign(settings, {mode, pinnedProviderId})
+      return Object.assign(sources, {mode, pinnedProviderId})
+    },
     patchSettings: async patch => Object.assign(settings, patch),
     sources: async () => sources,
     queue: async () => [],
-    plList: async () => [custom],
+    plList: async () => favorites.songs.length ? [custom, { ...favorites }] : [custom],
+    toggleLike: async song => {
+      const added = !favorites.songs.some(item => item.key === song.key)
+      favorites.songs = added ? [...favorites.songs, song] : favorites.songs.filter(s => s.key !== song.key)
+      return added
+    },
+    plSaveFromSearch: async (name, keyword, songs) => { mock.saved = {name, keyword, count:songs.length} },
     pic: async () => cover,
     search: async (keyword, page = 1) => {
       mock.calls.push({ method: 'search', keyword, page })
-      return { songs: keyword === '离线搜索' ? search : daily, page, hasMore: false }
+      return { songs: keyword === '离线搜索' ? search : keyword === '长列表' ? Array.from({length:80}, (_,i) => makeSong('row-'+i)) : daily, page, hasMore: false }
     },
     resolve: async song => {
       mock.calls.push({ method: 'resolve', key: song.key })
+      if (mock.blocked) throw new Error('所有音源均无法解析')
       return mock.holdResolve.has(song.key) ? hold(mock.pendingResolve, song.key) : stream(song.key)
     },
     lyric: async song => {
@@ -120,7 +140,7 @@ function installFixtures() {
     enqueue: async song => ({ id: song.key, status: 'waiting' }),
     limbusVisible: async () => false,
     limbusToggle: async () => false,
-    overlayPushLyrics() {}, overlayPushPos() {}, overlaySetConfig() {}, diag() {},
+    overlayPushLyrics() {}, overlayPushPos() {}, overlaySetConfig() {}, diag() {}, cancelResolve() {}, playbackReport() {}, streamFailure: async () => undefined,
     minimize() {}, maximize() {}, close() {},
     onQueue: noOpSubscription, onTrayControl: noOpSubscription, onSourcesChanged: noOpSubscription,
     onPlaylistsChanged: noOpSubscription, onLimbusState: noOpSubscription,
@@ -292,6 +312,15 @@ try {
   }
 
   await waitFor(() => window.__store && document.querySelector('.hero-card.daily') && window.__store.getState().playlists.length === 1, 'production app mount')
+  const capture = async name => {
+    const folder = process.env.LISN_SHOTS_DIR
+    if (!folder) return
+    await mkdir(folder, { recursive: true })
+    await sleep(460)
+    const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' }, sessionId)
+    await writeFile(join(folder, name + '.png'), Buffer.from(data, 'base64'))
+  }
+  await capture('01-home')
 
   await check('filtered search row plays only the visible result queue', async () => {
     await evaluate(async () => {
@@ -303,6 +332,7 @@ try {
     await waitFor(() => document.querySelectorAll('.song-row').length === 2, 'filtered search rows')
     await click('.song-row button[title="播放"]')
     await waitFor(() => window.__store.getState().playing, 'filtered song playback')
+    await capture('02-search')
     assert.deepEqual(await evaluate(() => window.__store.getState().queue.map(song => song.key)), ['search-a', 'search-c'])
   })
 
@@ -336,6 +366,7 @@ try {
     await waitFor(() => window.__store.getState().current?.key === 'local:offline-song.mp3' && window.__store.getState().playing, 'local track playback')
     await click('.dock-track')
     await waitFor(() => document.querySelector('.fp-lyrics')?.textContent.includes('LOCAL_LYRIC'), 'local lyrics')
+    await capture('03-player')
     assert.equal(await evaluate(() => window.__mock.calls.some(call => call.method === 'lyric' && call.key === 'local:offline-song.mp3')), true)
   })
 
@@ -418,6 +449,83 @@ try {
     return observed
   })
 
+  await evaluate(() => { window.__store.setState({fullPlayer:false,view:'discover'}) })
+  await waitFor(() => !document.querySelector('.full-player') && document.querySelector('.spotlight'), 'home after player')
+  await check('收藏入口与列表同步，重复收藏可以取消', async () => {
+    await click('.dock-identity .like-button')
+    await waitFor(() => document.querySelector('.dock-identity .liked'), 'liked')
+    await click('.home-shelves button:nth-child(2)')
+    await waitFor(() => document.querySelector('.collection-view .song-row'), 'liked collection')
+    await click('.collection-view .like-button')
+    await waitFor(() => document.querySelector('.collection-empty'), 'empty favorite collection')
+  })
+  await check('全局搜索与歌单对话框保存完整的 80 首列表', async () => {
+    await evaluate(() => {
+      const input = document.querySelector('.quick-search input')
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '长列表')
+      input.dispatchEvent(new Event('input', {bubbles:true}))
+    })
+    await evaluate(() => document.querySelector('.quick-search').requestSubmit())
+    await waitFor(() => document.querySelectorAll('.song-row').length === 80, '80 rows')
+    await click('.save-search')
+    await waitFor(() => document.querySelector('dialog[open]'), 'playlist editor')
+    await click('.playlist-editor button[type="submit"]')
+    await waitFor(() => window.__mock.saved && !document.querySelector('dialog[open]'), 'save result')
+    assert.equal(await evaluate(() => window.__mock.saved.count), 80)
+  })
+  await check('音源页区分加载、播放验证和停用状态，切回自动会清除锁定', async () => {
+    await evaluate(() => window.__store.getState().setView('sources'))
+    await waitFor(() => document.querySelector('.source-tabs button.selected'), 'source tabs')
+    assert.equal(await evaluate(() => Array.from(document.querySelectorAll('.source-row .provider-health.disabled')).length), 0)
+    await click('.source-tabs button:nth-child(2)')
+    await waitFor(() => document.querySelectorAll('.source-row').length === 4, 'all configured sources')
+    assert.equal(await evaluate(() => document.querySelectorAll('.provider-health.ok').length), 1)
+    await click('.source-row .source-controls button')
+    await waitFor(() => document.querySelector('.source-row.locked'), 'source lock')
+    await click('.unlock-source')
+    await waitFor(() => !window.__store.getState().pinnedSourceId && !document.querySelector('.source-row.locked'), 'auto mode')
+    await click('.source-row .source-name')
+    await capture('04-sources')
+    assert.equal(await evaluate(async () => (await window.glass.getSettings()).mode), 'auto')
+  })
+  await check('失败后保留操作入口，重试继续当前歌曲', async () => {
+    await evaluate(async () => {
+      const state = window.__store.getState()
+      state.setView('discover')
+      window.__mock.blocked = true
+      await state.play(window.__mock.makeSong('retry'))
+    })
+    await waitFor(() => document.querySelector('.playback-error'), 'retry toolbar')
+    assert.equal(await evaluate(() => document.querySelector('.progress-row [role=slider]').getAttribute('aria-valuenow')), '0')
+    assert.equal(await evaluate(() => getComputedStyle(document.querySelector('.progress-row .fill')).visibility), 'hidden')
+    await evaluate(() => window.__store.getState().showToast('独立操作提示'))
+    await sleep(320)
+    assert.equal(await evaluate(() => {
+      const btn = document.querySelector('.playback-error .mini-btn')
+      const box = btn.getBoundingClientRect()
+      const toast = document.querySelector('.toast').getBoundingClientRect()
+      const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+      return btn.contains(hit) && toast.bottom < box.top
+    }), true, '临时消息不能遮挡重试按钮')
+    await capture('06-retry')
+    await evaluate(() => { window.__mock.blocked=false })
+    await click('.playback-error .mini-btn')
+    await waitFor(() => window.__store.getState().playing && !document.querySelector('.playback-error'), 'retry succeeded')
+    assert.equal(await evaluate(() => window.__store.getState().current.key), 'retry')
+  })
+  await check('最小窗口不裁切播放器、队列或侧栏', async () => {
+    await cdp.send('Emulation.setDeviceMetricsOverride', {width:1120,height:720,deviceScaleFactor:1,mobile:false}, sessionId)
+    await sleep(400)
+    await capture('05-compact')
+    for (const selector of ['.dock-right','.dock-center','.nav-item:last-child','.spotlight-cta']) {
+      const box = await evaluate(s => { const r = document.querySelector(s).getBoundingClientRect(); return [r.left,r.top,r.right,r.bottom] }, selector)
+      assert.ok(box[0] >= 0 && box[1] >= 0 && box[2] <= 1121 && box[3] <= 721, selector + ' ' + box.join(','))
+    }
+    await click('.dock-right button[title="播放队列"]')
+    await waitFor(() => document.querySelector('.queue-item'), 'queue opened')
+    const top = await evaluate(() => document.querySelector('.queue-pop').getBoundingClientRect().top)
+    assert.ok(top >= 0)
+  })
   assert.deepEqual(await evaluate(() => window.__mock.unhandled), [], 'All IPC stayed inside explicit offline fixtures')
   console.log(JSON.stringify({ passed: results.length, renderer: 'production out/renderer', realAudioDecoding: false, network: 'renderer requests intercepted; only local server allowed', blockedRequests, results }, null, 2))
 } catch (error) {

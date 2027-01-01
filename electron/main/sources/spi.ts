@@ -35,11 +35,18 @@ export interface SourceHealth {
   failCount: number
   lastError?: string
   lastOkAt?: number
+  playbackOk?: number
+  playbackFailures?: number
+  lastPlaybackFailureKind?: string
+  lastPlaybackOk?: number
+  lastPlaybackFailure?: number
 }
 
 /** 音源能力描述 */
 export interface SourceCaps {
   platforms: Platform[]       // 可解析 URL 的平台
+  qualityByPlatform?: Record<string, string[]>
+  canMatchLegacy?: boolean
   qualities: string[]         // '128k' | '320k' | 'flac' | ...
   supportsSearch: boolean
 }
@@ -56,7 +63,7 @@ export interface SourceProvider {
   health: SourceHealth
 
   search?(keyword: string, page: number): Promise<Song[]>
-  resolveUrl(origin: SongOrigin, quality: string): Promise<string>
+  resolveUrl(origin: SongOrigin, quality: string, song?: Song): Promise<string>
   getPic?(origin: SongOrigin): Promise<string | undefined>
   getLyric?(origin: SongOrigin): Promise<string | undefined>
   /** 音源中心"测试"按钮：对给定平台+id 试解析 128k */
@@ -71,8 +78,9 @@ export function markOk(p: SourceProvider, latencyMs: number): void {
   p.health.lastOkAt = Date.now(); p.health.lastError = undefined
 }
 export function markFail(p: SourceProvider, err: unknown): void {
+  if (err instanceof Error && err.name === 'AbortError') return
   p.health.failCount++
-  p.health.lastError = err instanceof Error ? err.message : String(err)
+  p.health.lastError = /timeout|超时/i.test(String(err)) ? '请求超时' : '音源响应异常'
   if (p.health.status !== 'disabled') p.health.status = 'error'
 }
 

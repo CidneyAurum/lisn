@@ -18,8 +18,10 @@ export function SettingsView(): JSX.Element {
   if (!settings) return <div className="empty-state">加载设置…</div>
 
   const patch = async (p: Record<string, unknown>) => {
-    await window.glass.patchSettings(p)
-    await refreshSettings()
+    try {
+      await window.glass.patchSettings(p)
+      await refreshSettings()
+    } catch { showToast('未能保存设置，请检查存储空间') }
   }
 
   const pick = async () => {
@@ -84,7 +86,7 @@ export function SettingsView(): JSX.Element {
             <div className="setting-label">关于</div>
             <div className="setting-desc">聆 LISN v{typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'dev'} · 聚合音源播放器 · 仅供个人学习试听</div>
             <div className="setting-desc" style={{ marginTop: 6 }}>
-              GitHub: github.com/CidneyAurum/lisn · 📱 安卓版: lisn-mobile
+              Windows 桌面版 · 支持与安卓端互相导入歌单
             </div>
           </div>
         </div>
@@ -121,7 +123,7 @@ export function SettingsView(): JSX.Element {
           </div>
           <div className="segmented">
             {(['128k', '320k', 'flac'] as const).map(q => (
-              <button key={q} className={'seg-btn' + (settings.quality === q ? ' on' : '')} onClick={() => void patch({ quality: q })}>
+              <button key={q} className={'seg-btn' + (settings.quality === q ? ' on' : '')} onClick={() => useStore.getState().setQuality(q as typeof settings.quality)}>
                 {q.toUpperCase()}
               </button>
             ))}
@@ -131,11 +133,11 @@ export function SettingsView(): JSX.Element {
         <div className="setting-row">
           <div>
             <div className="setting-label">解析模式</div>
-            <div className="setting-desc">智能自动：多源竞速自动切换；手动锁定：在播放条指定唯一音源</div>
+            <div className="setting-desc">自动选择近期可用音源，或在音源中心锁定一个来源</div>
           </div>
           <div className="segmented">
-            <button className={'seg-btn' + (settings.mode === 'auto' ? ' on' : '')} onClick={() => { void patch({ mode: 'auto' }); void window.glass.setMode('auto') }}>智能自动</button>
-            <button className={'seg-btn' + (settings.mode === 'manual' ? ' on' : '')} onClick={() => { void patch({ mode: 'manual' }); void window.glass.setMode('manual') }}>手动锁定</button>
+            <button className={'seg-btn' + (settings.mode === 'auto' ? ' on' : '')} onClick={() => void useStore.getState().setPinnedSource(null)}>智能自动</button>
+            <button className={'seg-btn' + (settings.mode === 'manual' ? ' on' : '')} onClick={() => useStore.getState().setView('sources')}>手动锁定</button>
           </div>
         </div>
 
@@ -158,16 +160,23 @@ export function SettingsView(): JSX.Element {
 
         <div className="setting-row">
           <div>
+            <div className="setting-label">播放故障恢复</div>
+            <div className="setting-desc">播放中断时保留进度并尝试其他可用音源。关闭后使用单路播放。</div>
+          </div>
+          <button aria-label="播放故障恢复" className={'switch' + (settings.reliablePlayback !== false ? ' on' : '')}
+            onClick={() => void patch({ reliablePlayback: settings.reliablePlayback === false })} />
+        </div>
+        <div className="setting-row">
+          <div>
             <div className="setting-label">启动时自动检查音源更新</div>
-            <div className="setting-desc">后台查询 GitHub 仓库最新 commit（匿名 API 限 60 次/小时）</div>
+            <div className="setting-desc">仅查询仓库更新时间，由你决定是否升级</div>
           </div>
           <button className={'switch' + (settings.autoCheckUpdates ? ' on' : '')} onClick={() => void patch({ autoCheckUpdates: !settings.autoCheckUpdates })} />
         </div>
       </div>
 
       <div className="view-sub" style={{ marginTop: 20, lineHeight: 1.8 }}>
-        琉璃音乐 GlassMusic v0.1.0 · 音源来自 GitHub 免费生态（Huibq/keep-alive · pdone/lx-music-source · GD音乐台）
-        <br />仅供个人学习试听 · 请勿批量下载传播 · 音源接口版权归各平台所有
+        聆 LISN · v{__APP_VERSION__}　播放记录和歌单保存在本机
       </div>
     </div>
   )

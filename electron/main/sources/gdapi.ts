@@ -1,3 +1,4 @@
+import { networkSignal } from './playbackResolver'
 import { SourceProvider, Song, SongOrigin, Platform, UA, markOk, markFail, withTimeout } from './spi'
 
 const BASE = 'https://music-api.gdstudio.xyz/api.php'
@@ -13,7 +14,7 @@ async function gdFetch(params: Record<string, string | number>): Promise<any> {
   for (const [k, v] of Object.entries(params)) qs.set(k, String(v))
   const res = await fetch(BASE + '?' + qs.toString(), {
     headers: { 'User-Agent': UA, Referer: 'https://music.gdstudio.xyz/' },
-    signal: AbortSignal.timeout(12000)
+    signal: networkSignal(AbortSignal.timeout(12000))
   })
   const text = await res.text()
   if (!res.ok) throw new Error('GD HTTP ' + res.status + ': ' + text.slice(0, 80))

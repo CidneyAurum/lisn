@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Search, CalendarDays, Shuffle, Compass, Play, Loader2, ChevronRight, Plus, ListMusic } from 'lucide-react'
+import { CalendarDays, Shuffle, Play, Loader2, ChevronRight, Plus, ListMusic, Heart, History, Library, Import, ArrowUpRight, Headphones, AudioLines } from 'lucide-react'
 import { useStore } from '../stores/store'
 
 const HOT_CHIPS = ['晴天', '海阔天空', '突然好想你', '漠河舞厅', '孤勇者', '起风了']
@@ -23,27 +23,23 @@ function dailyKeywords(): string[] {
   return [...new Set([a, b])]
 }
 
-const GRADS = [
-  'linear-gradient(135deg,#39c5bb,#137a7f)',
-  'linear-gradient(135deg,#e12885,#86cecb)',
-  'linear-gradient(135deg,#137a7f,#39c5bb)',
-  'linear-gradient(135deg,#ffb340,#e12885)',
-  'linear-gradient(135deg,#86cecb,#e12885)',
-  'linear-gradient(135deg,#56d9cf,#e12885)'
-]
-
 export function DiscoverView(): JSX.Element {
   const setView = useStore(s => s.setView)
   const doSearch = useStore(s => s.doSearch)
   const playlists = useStore(s => s.playlists)
   const searching = useStore(s => s.searching)
-  const [kw, setKw] = useState('')
+  const current = useStore(s => s.current)
+  const playing = useStore(s => s.playing)
+  const loading = useStore(s => s.loading)
+  const failed = useStore(s => s.stage === 'failed')
+  const recent = useStore(s => s.recent)
+  const queue = useStore(s => s.queue)
+  const favorites = playlists.find(p => p.id === 'lisn-favorites')?.songs ?? []
+  const mine = playlists.filter(p => p.id !== 'lisn-favorites')
   const searchHistory = useStore(s => s.searchHistory)
   const clearSearchHistory = useStore(s => s.clearSearchHistory)
   const [dailyLoading, setDailyLoading] = useState(false)
   const recommendationRequest = useRef(0)
-  const [creating, setCreating] = useState(false)
-  const [newName, setNewName] = useState('')
   const today = new Date()
   const g = greeting()
 
@@ -58,7 +54,7 @@ export function DiscoverView(): JSX.Element {
     setDailyLoading(true)
     try {
       const kws = dailyKeywords()
-      const merged: any[] = []
+      const merged: import('../types').Song[] = []
       const seen = new Set<string>()
       for (const k of kws) {
         const r = await window.glass.search(k, 1)
@@ -68,6 +64,7 @@ export function DiscoverView(): JSX.Element {
         }
         if (merged.length >= 45) break
       }
+      if (!merged.length) { useStore.getState().showToast('暂时没有推荐结果，请检查音源状态'); return }
       const dateStr = (today.getMonth() + 1) + '月' + today.getDate() + '日'
       setView('playlist')
       useStore.setState({
@@ -91,158 +88,101 @@ export function DiscoverView(): JSX.Element {
     await useStore.getState().play(song, songs)
   }
 
-  const createPlaylist = async () => {
-    if (!newName.trim()) { setCreating(false); return }
-    await window.glass.plCreate(newName.trim())
-    setNewName('')
-    setCreating(false)
-    useStore.getState().showToast('歌单已创建，去搜索页把歌加进来')
+  const openCurrent = () => {
+    const state = useStore.getState()
+    if (state.playing || state.loading) state.setFullPlayer(true)
+    else void state.togglePlay()
   }
-
+  const visit = (id: string) => useStore.setState({ view: 'playlist', playlist: { kind: 'custom', id } })
+  const browse = (keyword: string) => { void doSearch(keyword); setView('search') }
+  const day = today.toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' })
+  const picks = dailyKeywords()
   return (
-    <div style={{ maxWidth: 1180, margin: '0 auto' }}>
-      {/* 问候 + 搜索 */}
-      <div className="discover-hero">
-        <div>
-          <div className="discover-greeting">{g}</div>
-          <div className="discover-sub">
-            {today.getFullYear()}年{today.getMonth() + 1}月{today.getDate()}日 · 所有好听的音乐，都在这里
+    <div className="listen-home">
+      <div className="home-welcome">
+        <h1>{g}</h1>
+        <span>{day}</span>
+      </div>
+      <section className="spotlight">
+        <div className="spotlight-copy">
+          <div className="spotlight-tag"><AudioLines size={17} /> {failed ? '播放未完成' : loading ? '正在准备' : current ? (playing ? '正在播放' : '上次听到') : '今日精选'}</div>
+          <h2 title={current?.name}>{current ? current.name : '每日推荐'}</h2>
+          <p>{current ? current.artist + (current.album ? '  ·  ' + current.album : '') : picks.join('  /  ') + '  的作品精选'}</p>
+          <div className="spotlight-cta">
+            {current && <button className="action-solid" onClick={openCurrent}>
+              {playing || loading ? <Headphones size={17} /> : <Play size={16} fill="currentColor" />}
+              {failed ? '重新尝试' : playing || loading ? '进入播放页' : '继续播放'}
+            </button>}
+            <button className={'hero-card daily ' + (current ? 'action-translucent' : 'action-solid')}
+              disabled={dailyLoading} onClick={() => void openDaily()}>
+              {dailyLoading ? <Loader2 size={16} className="spin" /> : <CalendarDays size={16} />}
+              {dailyLoading ? '正在准备' : current ? '每日推荐' : '查看推荐'}
+            </button>
+            <button className="action-translucent" disabled={searching} onClick={() => void startRoaming()}>
+              {searching ? <Loader2 size={16} className="spin" /> : <Shuffle size={16} />} 私人漫游
+            </button>
           </div>
         </div>
-        <div className="discover-search">
-          <Search size={16} color="var(--text-3)" />
-          <input
-            placeholder="搜索歌曲 / 歌手 / 专辑"
-            value={kw}
-            onChange={e => setKw(e.target.value)}
-            onKeyDown={e => {
-              if (e.key === 'Enter' && kw.trim()) {
-                void doSearch(kw.trim())
-                setView('search')
-              }
-            }}
-          />
-          <button className="icon-btn" onClick={() => { if (kw.trim()) { void doSearch(kw.trim()); setView('search') } }}>
-            <ChevronRight size={16} />
-          </button>
-        </div>
-      </div>
+      </section>
 
-      {/* 三卡 */}
-      <div className="hero-cards">
-        <div className="hero-card daily" onClick={() => void openDaily()} style={{ cursor: 'pointer' }}>
-          <CalendarDays size={22} className="hc-icon" />
-          <div className="hc-date">{String(today.getMonth() + 1).padStart(2, '0')}{String(today.getDate()).padStart(2, '0')}</div>
-          <div className="hc-title">{dailyLoading ? '生成中…' : '每日推荐'}</div>
-          <div className="hc-sub">每天为你轮换两位歌手的精选歌单</div>
-        </div>
-        <div className="hero-card roam" onClick={() => void startRoaming()}>
-          <Shuffle size={20} className="hc-icon" />
-          <div className="hc-title">私人漫游</div>
-          <div className="hc-sub">随机挑一首，马上播放</div>
-        </div>
-        <div className="hero-card roam" onClick={() => setView('sources')}>
-          <Compass size={20} className="hc-icon" />
-          <div className="hc-title">音源中心</div>
-          <div className="hc-sub">查看音源状态 · 更新与升级</div>
-        </div>
-      </div>
+      <nav className="home-shelves" aria-label="我的音乐">
+        <button onClick={() => setView('recent')}>
+          <span className="shelf-icon recent"><History /></span>
+          <span><strong>最近播放</strong><small>{recent.length ? recent[0].name : '查看听过的歌曲'}</small></span><ChevronRight />
+        </button>
+        <button onClick={() => setView('favorites')}>
+          <span className="shelf-icon favorites"><Heart /></span>
+          <span><strong>我的收藏</strong><small>{favorites.length ? favorites.length + ' 首喜欢的音乐' : '收藏喜欢的歌曲'}</small></span><ChevronRight />
+        </button>
+        <button onClick={() => setView('library')}>
+          <span className="shelf-icon library"><Library /></span>
+          <span><strong>本地音乐</strong><small>无需网络即可播放</small></span><ChevronRight />
+        </button>
+      </nav>
 
-      {/* 我的歌单（自建） */}
-      <div className="section-head">
-        <h3>我的歌单</h3>
-        <span className="more">搜索结果里的 ⊕ 按钮可以把歌加进来</span>
-      </div>
-      <div className="pl-grid">
-        {/* 新建歌单卡 */}
-        <div className="pl-card" onClick={() => setCreating(true)}>
-          <div className="pl-cover" style={{ border: '1px dashed rgba(255,255,255,0.22)', background: 'rgba(255,255,255,0.03)' }}>
-            {creating ? (
-              <div style={{ padding: 12, width: '100%' }} onClick={e => e.stopPropagation()}>
-                <input
-                  className="path-input"
-                  placeholder="歌单名称"
-                  autoFocus
-                  value={newName}
-                  onChange={e => setNewName(e.target.value)}
-                  onKeyDown={e => { if (e.key === 'Enter') void createPlaylist(); if (e.key === 'Escape') setCreating(false) }}
-                  style={{ width: '100%', height: 34, marginBottom: 8 }}
-                />
-                <div className="row" style={{ justifyContent: 'center', gap: 6 }}>
-                  <button className="mini-btn primary" onClick={() => void createPlaylist()}>创建</button>
-                  <button className="mini-btn" onClick={() => setCreating(false)}>取消</button>
-                </div>
-              </div>
-            ) : (
-              <Plus size={30} color="var(--text-3)" />
-            )}
+      <section className="home-grid">
+        <div className="home-list">
+          <div className="shelf-head">
+            <h2>我的歌单</h2><span>{mine.length}</span>
+            <button className="text-link" onClick={() => useStore.setState({ playlistAction: {kind: 'import'} })}><Import size={14} />导入</button>
+            <button className="text-link" onClick={() => useStore.setState({ playlistAction: {kind: 'create'} })}><Plus size={15} />新建</button>
           </div>
-          <div className="pl-name">新建歌单</div>
-          <div className="pl-count">自建 · 永久保存</div>
+          {mine.length ? <div className="home-playlists">
+            {mine.map((p, i) => {
+              const cover = p.cover ?? p.songs.find(s => s.picUrl)?.picUrl
+              return <button key={p.id} className="playlist-tile" onClick={() => visit(p.id)}>
+                <span className={'tile-cover tone-' + (i % 4)}>
+                  {cover ? <img alt="" src={cover} loading="lazy" /> : <ListMusic size={25} />}
+                </span>
+                <span><strong>{p.name}</strong><small>{p.songs.length} 首</small></span>
+                <ChevronRight size={16} />
+              </button>
+            })}
+          </div> : <button className="first-playlist" onClick={() => useStore.setState({ playlistAction: {kind: 'create'} })}>
+            <Plus size={24} /><span><strong>新建第一张歌单</strong><small>把想一起听的歌放在这里</small></span>
+          </button>}
         </div>
-
-        {/* 已建歌单卡 */}
-        {playlists.map((p, i) => (
-          <div key={p.id} className="pl-card" onClick={() => {
-            setView('playlist')
-            useStore.setState({ playlist: { kind: 'custom', id: p.id } })
-          }}>
-            <div className="pl-cover">
-              {p.cover
-                ? <img src={p.cover} alt="" />
-                : (p.songs.filter(s => s.picUrl).length >= 4)
-                  ? <div style={{ width: '100%', height: '100%', display: 'grid', gridTemplateColumns: '1fr 1fr', gridTemplateRows: '1fr 1fr' }}>
-                      {p.songs.filter(s => s.picUrl).slice(0, 4).map((s, k) => (
-                        <img key={k} src={s.picUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                      ))}
-                    </div>
-                  : p.songs[0]?.picUrl
-                    ? <img src={p.songs[0].picUrl} alt="" />
-                    : <div style={{ width: '100%', height: '100%', background: GRADS[i % GRADS.length], display: 'grid', placeItems: 'center' }}>
-                        <ListMusic size={26} color="rgba(255,255,255,0.9)" />
-                      </div>}
-              <div className="pl-grad" />
-              <div className="pl-play"><Play size={16} fill="currentColor" /></div>
+        <div className="home-list">
+          {queue.length > 0 ? <>
+            <div className="shelf-head"><h2>播放队列</h2><span>{queue.length}</span>
+              <button className="text-link" onClick={() => useStore.setState({ queueOpen: true })}>全部 <ArrowUpRight size={15} /></button></div>
+            <div className="short-queue">{queue.slice(0, 5).map((song, i) =>
+              <button key={song.key + i} className={song.key === current?.key ? 'selected' : ''} onClick={() => void useStore.getState().play(song, queue)}>
+                <span>{song.key === current?.key ? <AudioLines size={16} /> : String(i + 1).padStart(2, '0')}</span>
+                <strong>{song.name}</strong><small>{song.artist}</small><Play size={13} />
+              </button>)}
             </div>
-            <div className="pl-name">{p.name}</div>
-            <div className="pl-count">{p.songs.length} 首 · 自建</div>
-          </div>
-        ))}
-      </div>
-
-      {!playlists.length && (
-        <div className="view-sub" style={{ marginBottom: 30, lineHeight: 1.8 }}>
-          还没有自建歌单：在搜索结果里点每行的 <span className="src-badge">⊕</span> 加入歌单，或在搜索页一键「存为歌单」
+          </> : <>
+            <div className="shelf-head">
+              <h2>{searchHistory.length ? '最近搜索' : '试试这些歌'}</h2>
+              <span />
+              {!!searchHistory.length && <button className="text-link" onClick={() => clearSearchHistory()}>清空</button>}
+            </div>
+            <div className="hint-row">{(searchHistory.length ? searchHistory.slice(0, 10) : HOT_CHIPS).map(h =>
+              <button key={h} className="chip" onClick={() => browse(h)}>{h}</button>)}</div>
+          </>}
         </div>
-      )}
-
-      {/* 最近搜索 */}
-      {searchHistory.length > 0 && (
-        <section className="home-section">
-          <div style={{ display: 'flex', alignItems: 'center', marginBottom: 10 }}>
-            <h3 style={{ margin: 0, flex: 1 }}>最近搜索</h3>
-            <button className="mini-btn" onClick={() => clearSearchHistory()}>清空</button>
-          </div>
-          <div className="hot-chips">
-            {searchHistory.slice(0, 10).map(h => (
-              <button key={h} className="chip" onClick={() => { setKw(h); void doSearch(h); setView('search') }}>{h}</button>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* 热门搜索 */}
-      <div className="section-head">
-        <h3>热门搜索</h3>
-        <span className="more">大家在听</span>
-      </div>
-      <div className="hot-chips" style={{ justifyContent: 'flex-start', marginBottom: 30 }}>
-        {HOT_CHIPS.map(h => (
-          <button key={h} className="chip" onClick={() => { void doSearch(h); setView('search') }}>{h}</button>
-        ))}
-      </div>
-
-      {searching && <div className="row" style={{ color: 'var(--text-3)', padding: '10px 0', fontSize: 13 }}><Loader2 size={15} className="spin" /> 搜索中…</div>}
+      </section>
     </div>
   )
 }

@@ -1,0 +1,64 @@
+{
+  "schema": 1,
+  "qualities": {
+    "flac": [
+      "flac",
+      "320k",
+      "128k"
+    ],
+    "320k": [
+      "320k",
+      "128k"
+    ],
+    "128k": [
+      "128k",
+      "320k"
+    ]
+  },
+  "budgetMs": 12000,
+  "maxOpens": 4,
+  "stableSeconds": 30,
+  "cases": [
+    {
+      "name": "ＬＩＳＮ · 01",
+      "artist": "Artist feat. Guest",
+      "key": "lisn01|artist"
+    },
+    {
+      "name": "测试（现场）",
+      "artist": "主唱 / 合作",
+      "key": "测试现场|主唱"
+    },
+    {
+      "name": "Morning — 2026",
+      "artist": "Longer Artist",
+      "key": "morning2026|longerar"
+    },
+    {
+      "name": "雨。声",
+      "artist": "A、B",
+      "key": "雨。声|a"
+    }
+  ],
+  "origins": [
+    {
+      "providerId": "first",
+      "platform": "kw",
+      "songId": "7"
+    },
+    {
+      "providerId": "second",
+      "platform": "kw",
+      "songId": "7"
+    },
+    {
+      "providerId": "first",
+      "platform": "kw",
+      "songId": "7"
+    }
+  ],
+  "mergedProviders": [
+    "first",
+    "second"
+  ]
+}

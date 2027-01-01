@@ -1,5 +1,18 @@
-import fs from 'node:fs'
-import { Song } from './sources/spi'
+import { readState, writeState } from './stateFiles'
+import { Song, SongOrigin } from './sources/spi'
+
+function normalizeOrigin(origin: SongOrigin): SongOrigin {
+  const extra = origin.extra
+  if (typeof extra?.__mfItem !== 'string' || extra.mfItem) return origin
+  try {
+    const item = JSON.parse(extra.__mfItem)
+    if (item && typeof item === 'object') {
+      const { __mfItem, ...other } = extra
+      return { ...origin, extra: { ...other, mfItem: item } }
+    }
+  } catch { /* 其他平台的条目仍可用于解析 */ }
+  return origin
+}
 
 export interface UserPlaylist {
   id: string
@@ -14,13 +27,27 @@ export class PlaylistStore {
   constructor(private file: string) {}
 
   private load(): UserPlaylist[] {
-    try { return JSON.parse(fs.readFileSync(this.file, 'utf-8')).playlists ?? [] } catch { return [] }
+    return readState<{ playlists: UserPlaylist[] }>(this.file, 'playlists')?.playlists ?? []
   }
   private save(list: UserPlaylist[]): void {
-    fs.writeFileSync(this.file, JSON.stringify({ playlists: list }, null, 2))
+    writeState(this.file, { playlists: list }, 'playlists')
   }
 
   list(): UserPlaylist[] { return this.load() }
+
+  toggleLike(song: Song): boolean {
+    const list = this.load()
+    let favorites = list.find(p => p.id === 'lisn-favorites')
+    if (!favorites) {
+      favorites = { id: 'lisn-favorites', name: '我的收藏', createdAt: Date.now(), songs: [] }
+      list.unshift(favorites)
+    }
+    const liked = !favorites.songs.some(item => item.key === song.key)
+    if (liked) favorites.songs.unshift(song)
+    else favorites.songs = favorites.songs.filter(item => item.key !== song.key)
+    this.save(list)
+    return liked
+  }
 
   exportJson(id: string): string | null {
     const pl = this.load().find(p => p.id === id)
@@ -30,16 +57,20 @@ export class PlaylistStore {
   importJson(text: string): { ok: boolean; detail: string } {
     try {
       const raw = JSON.parse(text)
+      if (!Array.isArray(raw?.songs)) return { ok: false, detail: '导入失败，缺少歌曲列表' }
       const list = this.load()
       let name: string = String(raw.name ?? '导入的歌单')
       let n = 2
       while (list.some(p => p.name === name)) { name = `${name} (${n++})` }
       const songs: UserPlaylist['songs'] = Array.isArray(raw.songs)
-        ? raw.songs.filter((sg: any) => sg && sg.key && sg.name)
+        ? raw.songs.filter((sg: any) => typeof sg?.key === 'string' && typeof sg.name === 'string')
+          .map((sg: Song) => ({ ...sg, artist: String(sg.artist ?? '未知歌手'),
+            origins: Array.isArray(sg.origins) ? sg.origins.filter(o => o && typeof o.songId === 'string').map(normalizeOrigin) : [] }))
         : []
       const imported: UserPlaylist = {
         id: 'pl-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 5),
-        name, createdAt: Date.now(), keyword: '导入', songs
+        name, createdAt: Date.now(), keyword: '导入', songs,
+        cover: typeof raw.cover === 'string' && /^data:image\/(png|jpe?g|webp);base64,/i.test(raw.cover) ? raw.cover : undefined
       }
       list.unshift(imported)
       this.save(list)
@@ -49,9 +80,9 @@ export class PlaylistStore {
     }
   }
 
-  create(name: string, keyword?: string): UserPlaylist {
+  create(name: string, keyword?: string, songs: Song[] = []): UserPlaylist {
     const list = this.load()
-    const pl: UserPlaylist = { id: 'pl-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 5), name: name.trim() || '未命名歌单', createdAt: Date.now(), keyword, songs: [] }
+    const pl: UserPlaylist = { id: 'pl-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 5), name: name.trim() || '未命名歌单', createdAt: Date.now(), keyword, songs }
     list.unshift(pl)
     this.save(list)
     return pl
@@ -94,12 +125,6 @@ export class PlaylistStore {
   }
 
   saveFromSearch(name: string, keyword: string, songs: Song[]): UserPlaylist {
-    const pl = this.create(name, keyword)
-    pl.songs = songs.slice(0, 50)
-    const list = this.load()
-    const idx = list.findIndex(p => p.id === pl.id)
-    if (idx >= 0) list[idx] = pl
-    this.save(list)
-    return pl
+    return this.create(name, keyword, songs)
   }
 }

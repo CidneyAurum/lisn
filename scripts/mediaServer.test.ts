@@ -49,6 +49,39 @@ function get(url: string, headers: Record<string, string> = {}, method = 'GET'):
 
 const bytes = Buffer.from(Array.from({ length: 256 }, (_, index) => index))
 
+test('音频服务仅接受本进程签发的短地址，拒绝把 HTML 当作音频', async t => {
+  let requests = 0
+  const { proxy, url } = await fixture(t, (_req, res) => {
+    requests++
+    res.writeHead(200, { 'Content-Type': 'text/html' })
+    res.end('<html>not music</html>')
+  })
+  const ticket = url('/private?session=example')
+  assert.ok(!ticket.includes('private') && !ticket.includes('?'))
+  assert.equal((await get(ticket)).status, 502)
+  assert.equal(proxy.failureFor(ticket), 'format')
+  assert.equal((await get(ticket + '?other')).status, 404)
+  assert.equal(requests, 1)
+})
+
+test('过期地址向播放器报告网络失败，允许刷新一次', async t => {
+  const { proxy, url } = await fixture(t, (_req, res) => { res.writeHead(403); res.end() })
+  const ticket = url()
+  assert.equal((await get(ticket)).status, 502)
+  assert.equal(proxy.failureFor(ticket), 'network')
+})
+
+test('同一个地址上的新文件即使长度相同，也不能按旧文件的偏移读取', async t => {
+  let count = 0
+  const { url } = await fixture(t, (_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Content-Length': 256, 'ETag': count++ ? '"next"' : '"first"' })
+    res.end(bytes)
+  })
+  const ticket = url()
+  assert.equal((await get(ticket)).status, 200)
+  assert.equal((await get(ticket, { Range: 'bytes=15-' })).status, 502)
+})
+
 test('a continuously streaming body outlives the response-header deadline without reconnecting', async t => {
   let requests = 0
   const { url } = await fixture(t, (_request, response) => {
@@ -158,10 +191,9 @@ test('suffix-range reconnection derives its absolute start from Content-Range', 
   assert.deepEqual(result.body, bytes.subarray(236))
 })
 
-test('a fresh parser URL ends a partial response instead of mixing bytes from different files', async t => {
+test('a failed transfer cannot silently splice bytes from another file', async t => {
   let originalRequests = 0
   let replacementRequests = 0
-  let freshCalls = 0
   const { proxy, target } = await fixture(t, (request, response) => {
     if (request.url === '/replacement') {
       replacementRequests++
@@ -178,9 +210,8 @@ test('a fresh parser URL ends a partial response instead of mixing bytes from di
       response.once('close', () => clearTimeout(timer))
     } else { response.writeHead(503); response.end() }
   })
-  proxy.freshUrlProvider = async () => { freshCalls++; return target('/replacement') }
   const result = await deadline(new Promise<{ body: Buffer; complete: boolean }>((resolve, reject) => {
-    const request = http.get(proxy.streamUrlFor(target('/original'), { songJson: '{"key":"song"}' }), { agent: false }, response => {
+    const request = http.get(proxy.streamUrlFor(target('/original'), { requestId: 'regression' }), { agent: false }, response => {
       const chunks: Buffer[] = []
       response.on('data', chunk => chunks.push(Buffer.from(chunk)))
       response.on('end', () => resolve({ body: Buffer.concat(chunks), complete: true }))
@@ -190,7 +221,6 @@ test('a fresh parser URL ends a partial response instead of mixing bytes from di
     request.on('error', reject)
   }))
   assert.equal(originalRequests, 2)
-  assert.equal(freshCalls, 1)
   assert.equal(replacementRequests, 0)
   assert.equal(result.complete, false)
   assert.equal(result.body.toString(), 'abc')
@@ -303,4 +333,34 @@ test('local files containing percent signs are decoded once, with valid range an
   assert.equal(head.status, 206)
   assert.equal(head.headers['content-length'], '5')
   assert.equal(head.body.length, 0)
+})
+
+test('账号提醒规格按整个文件识别，不能混淆普通局部请求或真实短曲', async t => {
+  const { proxy, target } = await fixture(t, (req,res) => {
+    const total = req.url === '/other' ? 2000000 : 101273
+    res.writeHead(206, { 'Content-Type':'audio/mpeg', 'Content-Range':'bytes 0-255/' + total, 'Content-Length':256 })
+    res.end(bytes)
+  })
+  for (const [path, providerId, expectedMs, rejected] of [
+    ['/fixture','lx:qdy',undefined,true], ['/fixture','lx:qdy',185000,true],
+    ['/fixture','lx:qdy',6000,false], ['/other','lx:qdy',180000,false],
+    ['/fixture','ordinary',undefined,false], ['/account-expired.mp3','ordinary',undefined,true]
+  ] as const) {
+    const ticket = proxy.streamUrlFor(target(path), {providerId,expectedMs,quality:'flac'})
+    const reply = await get(ticket, {range:'bytes=0-255'})
+    assert.equal(reply.status,rejected ? 502 : 206)
+    assert.equal(reply.body.length,rejected ? 0 : 256)
+    assert.equal(proxy.failureFor(ticket),rejected ? 'notice' : undefined)
+  }
+})
+
+test('自动模式还有其他来源时，首包超时不会在代理层同址重试', async t => {
+  let requests=0
+  let referer:string | undefined
+  const {proxy,target}=await fixture(t,(req,_res)=>{ requests++; referer=req.headers.referer },{headerTimeoutMs:90})
+  const address=proxy.streamUrlFor(target(),{hasAlternative:true})
+  const result=await deadline(get(address))
+  assert.equal(result.status,502)
+  assert.equal(requests,1)
+  assert.equal(referer,undefined)
 })

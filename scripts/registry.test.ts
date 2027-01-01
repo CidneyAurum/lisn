@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict'
 import { after, before, mock, test } from 'node:test'
-import { SourceRegistry } from '../electron/main/sources/registry'
+import { SourceRegistry, QUALITY_CHAIN } from '../electron/main/sources/registry'
+import { MAX_OPENS, PLAYBACK_BUDGET_MS, STABLE_SECONDS } from '../shared/playback'
+import contract from '../shared/playback-contract.json'
+import { buildMusicInfo } from '../electron/main/sources/lx-runner/manager'
+import { networkSignal, resourceId, plan } from '../electron/main/sources/playbackResolver'
+import { routeKey } from '../shared/playback'
 import { RequestCache } from '../electron/main/sources/requestCache'
 import type { Song, SourceProvider } from '../electron/main/sources/spi'
 import { currentIndex, lyricHasTimeline, parseLrc } from '../shared/lrc'
@@ -35,6 +40,88 @@ function registry(...providers: SourceProvider[]): SourceRegistry {
   result.providers = providers
   return result
 }
+
+test('跨端协议样本覆盖质量优先级、恢复预算、搜索键与来源去重', async () => {
+  assert.equal(contract.budgetMs, PLAYBACK_BUDGET_MS)
+  assert.equal(contract.maxOpens, MAX_OPENS)
+  assert.equal(contract.stableSeconds, STABLE_SECONDS)
+  assert.deepEqual(contract.qualities, QUALITY_CHAIN)
+  for (const fixture of contract.cases) {
+    const source = provider('x', { search: async () => contract.origins.map(origin => ({...fixture, origins: [origin]})) })
+    const result = await registry(source).search('local')
+    assert.equal(result.songs.length, 1)
+    assert.equal(result.songs[0].key, fixture.key)
+    assert.deepEqual(result.songs[0].origins.map(item => item.providerId), contract.mergedProviders)
+  }
+})
+
+test('同一平台同一 ID 的多个插件保留各自歌曲数据', async () => {
+  const a = song('A', 'x')
+  const b = song('A', 'y')
+  b.origins[0].extra = { mfItem: { id: '1' } }
+  const sources = registry(provider('x', {search: async () => [a]}), provider('y', {
+    kind: 'musicfree-plugin', search: async () => [b],
+    resolveUrl: async o => { assert.equal(o.providerId, 'y'); return 'http://localhost/y' }
+  }))
+  const merged = (await sources.search('A')).songs[0]
+  assert.equal(merged.origins.length, 2)
+  assert.equal((await sources.resolveUrl(merged, '128k')).providerId, 'y')
+})
+
+test('相同地址由不同来源返回时继续换源，拒绝已失败的内容', async () => {
+  const bad = 'http://localhost/bad'
+  const sources = registry(provider('x', { resolveUrl: async () => bad }),
+    provider('y', { resolveUrl: async () => bad }), provider('z', { resolveUrl: async () => 'http://localhost/good' }))
+  const result = await sources.resolveUrl(song(), '128k', {
+    resources: [resourceId(bad)], exclude: [routeKey({ providerId: 'x', platform: 'kw', quality: '128k' })]
+  })
+  assert.equal(result.providerId, 'z')
+})
+
+test('首选慢时才并发，胜出后会取消首选源的网络任务', async () => {
+  let cancelled = false
+  const sources = registry(provider('slow', {resolveUrl: () => new Promise((_, reject) => {
+    networkSignal()!.addEventListener('abort', () => { cancelled = true; reject(new Error('cancelled')) })
+  })}), provider('fast', {resolveUrl: async () => 'http://localhost/ok'}))
+  assert.equal((await sources.resolveUrl(song(), '128k', { hedgeMs: 8 })).providerId, 'fast')
+  assert.equal(cancelled, true)
+})
+
+test('指定音源失败时不会擅自尝试第二个源', async () => {
+  let fallback = 0
+  const sources = registry(provider('locked'), provider('another', {resolveUrl: async () => { fallback++; return 'http://localhost/song' }}))
+  await assert.rejects(sources.resolveUrl(song(), '128k', { pinnedProviderId: 'locked' }), /锁定/)
+  assert.equal(fallback, 0)
+})
+
+test('短暂超时优先于已知坏内容，手动锁定仍保留选择', async () => {
+  const sources = registry(provider('bad', {resolveUrl: async () => 'http://localhost/invalid'}),
+    provider('slow', {resolveUrl: async () => 'http://localhost/valid'}))
+  const base = {requestId: 'test', platform: 'kw', quality: '128k', status: 'failed' as const}
+  sources.reportPlayback({...base, providerId:'bad', kind:'format'})
+  sources.reportPlayback({...base, providerId:'slow', kind:'timeout'})
+  assert.equal((await sources.resolveUrl(song(), '128k')).providerId, 'slow')
+  assert.equal((await sources.resolveUrl(song(), '128k', {pinnedProviderId:'bad'})).providerId,'bad')
+})
+
+test('耗尽总预算的解析即使插件无响应也能退出', async () => {
+  const sources = registry(provider('x', {resolveUrl: () => new Promise(() => {})}))
+  await assert.rejects(sources.resolveUrl(song(), '128k', { remainingMs: 35 }), /超时/)
+})
+
+test('单源冷启动超时可以重试一次，但不得重置总预算', async () => {
+  let count = 0
+  const sources = registry(provider('cold', {
+    resolveUrl: () => ++count === 1 ? new Promise(() => {}) : Promise.resolve('http://localhost/ready')
+  }))
+  const result = await sources.resolveUrl(song(), '128k', { perAttemptMs: 20, remainingMs: 500 })
+  assert.equal(result.providerId, 'cold')
+  assert.equal(count, 2)
+  count = 0
+  sources.providers[0].resolveUrl = () => { count++; return new Promise(() => {}) }
+  await assert.rejects(sources.resolveUrl(song(), '128k', { perAttemptMs: 20, remainingMs: 500 }), /超时/)
+  assert.equal(count, 2)
+})
 
 test('concurrent keywords and pages keep their own results despite reverse completion', async () => {
   const gates = new Map<string, ReturnType<typeof deferred<Song[]>>>()
@@ -221,4 +308,64 @@ test('request cache evicts the oldest stored result when the configured bound is
   assert.equal(await cache.get('B', async () => 'unexpected'), 'B1')
   assert.equal(await cache.get('A', async () => 'A2'), 'A2')
   assert.equal(await cache.get('C', async () => 'unexpected'), 'C1')
+})
+
+test('过期提示淘汰整家候选，备用的同曲来源优先，手动选择仍然生效', async () => {
+  const calls: string[] = []
+  const source = (id: string) => provider(id, {
+    caps: {platforms:['kw'],qualities:['flac','320k','128k'],supportsSearch:false},
+    resolveUrl:async () => { calls.push(id);return 'http://localhost/' + id }
+  })
+  const reg = registry(source('bad'), source('good'))
+  const first = await reg.resolveUrl(song(), 'flac', {excludeProviders:['bad']})
+  assert.equal(first.providerId, 'good')
+  assert.deepEqual(calls,['good'])
+  reg.reportPlayback({requestId:'test',providerId:'bad',platform:'kw',quality:'flac',status:'failed',kind:'notice'})
+  assert.equal((await reg.resolveUrl(song(), 'flac')).providerId, 'good')
+  assert.equal((await reg.resolveUrl(song(), 'flac', {pinnedProviderId:'bad'})).providerId, 'bad')
+})
+
+test('LX 消息只携带同一曲目的必要信息，区分平台 mid 与编号', () => {
+  const track = {...song('LISN-QA'), album:'Test', durationMs:186000}
+  const info = buildMusicInfo({providerId:'mf:xiaoqiu',platform:'tx',songId:'120',
+    extra:{mfItem:{id:120,songmid:'TESTMID',strMediaMid:'MEDIA',privateField:'not-forwarded'}}},track)
+  assert.equal(info.name,track.name)
+  assert.equal(info.singer,track.artist)
+  assert.equal(info.albumName,'Test')
+  assert.equal(info.songmid,'TESTMID')
+  assert.equal(info.meta.qq.songid,'120')
+  assert.equal(info.strMediaMid,'MEDIA')
+  assert.doesNotMatch(JSON.stringify(info),/not-forwarded/)
+  assert.equal(buildMusicInfo({...track.origins[0],platform:'mg',copyrightId:'copyright'},track).copyrightId,'copyright')
+})
+
+test('LX 在别的平台声明无损，不意味着本平台支持无损', () => {
+  const p = provider('lx:test',{caps:{platforms:['kw','wy'],qualities:['128k','flac'],
+    qualityByPlatform:{kw:['128k'],wy:['flac']},supportsSearch:false}})
+  assert.deepEqual(plan([p],song(),['flac','128k'],{})[0].map(a=>a.route.quality),['128k'])
+})
+
+test('共享上游让位给独立候选，不影响手动选择', () => {
+  const candidates = [provider('lx:huibq'), provider('mf:xiaowo'), provider('other')]
+  assert.deepEqual(plan(candidates,song(),['128k'],{}).map(g=>g[0].p.id),['lx:huibq','other','mf:xiaowo'])
+  assert.equal(plan(candidates,song(),['128k'],{pinnedProviderId:'mf:xiaowo'})[0][0].p.id,'mf:xiaowo')
+  assert.equal(plan([provider('lx:lx'),provider('lx:ikun'),provider('lx:sixyin')],song(),['128k'],{}).length,0)
+})
+
+test('已核对的 MusicFree 条目优先使用自己的 _src，旧歌单才回查', () => {
+  const p = provider('mf:sub-kw', {kind:'musicfree-plugin',caps:{platforms:['kw'],qualities:['128k'],supportsSearch:true,canMatchLegacy:true}})
+  const legacy = song('LISN-Test','gd','1')
+  assert.equal(plan([p],legacy,['128k'],{})[0][0].origin.providerId,'gd')
+  const original = {...legacy.origins[0], providerId:p.id, extra:{mfItem:{id:'1',_src:{native:'QA'}}}}
+  const withNative = {...legacy, origins:[...legacy.origins,original]}
+  const options=plan([p],withNative,['128k'],{})
+  assert.equal(options[0][0].origin,original)
+  assert.equal(options[0].length,1)
+})
+
+test('备用地址准备不触发第二轮搜索，也不重复尝试已排除的来源', async () => {
+  let calls=0
+  const gd=provider('gd',{search:async()=>{calls++;return []}})
+  await assert.rejects(registry(gd).resolveUrl(song(),'flac',{standby:true,excludeProviders:['gd']}))
+  assert.equal(calls,0)
 })

@@ -1,3 +1,4 @@
+import { lyricBlock, visibleGlyphs, type LyricBlock } from '../shared/lyricLayout'
 import { useEffect, useRef, useState } from 'react'
 
 /**
@@ -154,7 +155,7 @@ export function OverlayApp(): JSX.Element {
     let anchor = { x: 0, y: 0, angle: 0 }
     let fontPx = 42
     let persp = { px: 0, py: 0, sx: 1 }
-    let widths: number[] = []
+    let block: LyricBlock | undefined
     let charSprites: HTMLCanvasElement[] = []
     let lineSprite: HTMLCanvasElement | null = null
     let linePad = GLOW_PAD + SHADOW_OFF
@@ -164,32 +165,33 @@ export function OverlayApp(): JSX.Element {
     let fadeTimer = 0
     let lastDrawn = 0
 
-    const buildLineSprites = (cfg: OverlayCfg) => {
-      const m = document.createElement('canvas').getContext('2d')!
-      m.font = fontOf(fontPx)
-      widths = chars.map(ch => m.measureText(ch).width + 4)
-      const totalW = widths.reduce((a, b) => a + b, 0)
-      charSprites = chars.map(ch => makeCharSprite(ch, fontPx, cfg.color, cfg.stroke, cfg.glow))
-      // 整行 sprite(淡出用;无抖动)
-      const pad = GLOW_PAD + SHADOW_OFF
-      const lh = Math.ceil(fontPx * 1.35)
-      const cv = document.createElement('canvas')
-      cv.width = Math.max(1, Math.ceil(totalW) + pad * 2)
-      cv.height = lh + pad * 2
-      const c = cv.getContext('2d')!
-      c.font = fontOf(fontPx)
-      c.textBaseline = 'alphabetic'
-      let x = pad
-      if (cfg.glow) { c.shadowColor = cfg.stroke; c.shadowBlur = 14 }
-      for (let i = 0; i < chars.length; i++) {
-        c.fillStyle = cfg.stroke
-        c.fillText(chars[i], x + SHADOW_OFF, pad + Math.ceil(fontPx) + SHADOW_OFF)
-        c.fillStyle = cfg.color
-        c.fillText(chars[i], x, pad + Math.ceil(fontPx))
-        x += widths[i]
+    const drawTranslation = (c:CanvasRenderingContext2D,b:LyricBlock,cfg:OverlayCfg,x:number,y:number) => {
+      if(!b.translation.length)return
+      c.save()
+      c.font=fontOf(b.translationSize)
+      c.textAlign='center'
+      c.textBaseline='alphabetic'
+      c.lineJoin='round'
+      c.lineWidth=Math.max(2,b.translationSize/9)
+      c.strokeStyle='rgba(0,8,16,.86)'
+      c.fillStyle=cfg.color
+      for (const row of b.translation) {
+        c.strokeText(row.text, x+b.width/2, y+row.baseline, b.width)
+        c.fillText(row.text, x+b.width/2, y+row.baseline, b.width)
       }
-      lineSprite = cv
-      linePad = pad
+      c.restore()
+    }
+    const buildLineSprites = (cfg: OverlayCfg,b:LyricBlock) => {
+      charSprites = chars.map(ch => makeCharSprite(ch, fontPx, cfg.color, cfg.stroke, cfg.glow))
+      const pad=GLOW_PAD+SHADOW_OFF
+      const cv=document.createElement('canvas')
+      cv.width=Math.max(1,Math.ceil(b.width)+2*pad)
+      cv.height=Math.max(1,Math.ceil(b.height)+2*pad)
+      const c=cv.getContext('2d')!
+      b.glyphs.forEach((g,i)=>c.drawImage(charSprites[i],pad+g.x-GLOW_PAD,pad+g.y-GLOW_PAD))
+      drawTranslation(c,b,cfg,pad,pad)
+      lineSprite=cv
+      linePad=pad
     }
 
     /** 单帧;返回 false 表示进入闲置(调用方停止调度) */
@@ -267,36 +269,40 @@ export function OverlayApp(): JSX.Element {
         }
         shownIdx = cur
         if (cur >= 0) {
-          chars = Array.from(lines[cur].text)
-          charShown = 0
-          fontPx = Math.min(cfg.fontSize * Math.max(1, W / 1200), Math.max(20, W / 14))
-          const m = document.createElement('canvas').getContext('2d')!
-          m.font = fontOf(fontPx)
-          let totalW = chars.reduce((a, ch) => a + m.measureText(ch).width + 4, 0)
-          if (totalW > W * 0.92) {
-            fontPx = Math.max(16, fontPx * (W * 0.92) / totalW)
-            m.font = fontOf(fontPx)
-            totalW = chars.reduce((a, ch) => a + m.measureText(ch).width + 4, 0)
-          }
+          charShown=0
+          const m=document.createElement('canvas').getContext('2d')!
+          const desired=Math.min(cfg.fontSize * Math.max(1,W/1200), Math.max(20,W/14))
+          block=lyricBlock(lines[cur],W*.89,H*.8,desired,(ch,px)=>{
+            m.font=fontOf(px)
+            return m.measureText(ch).width
+          })
+          canvas.dataset.renderedRows=String(block.rowCount)
+          fontPx=block.size
+          chars=block.glyphs.map(g=>g.char)
+          const totalW=block.width
           const zone = cfg.position ?? 'top'
           const yMin = zone === 'top' ? 0.06 : zone === 'center' ? 0.14 : 0.34
           const yMax = zone === 'top' ? 0.40 : zone === 'center' ? 0.56 : 0.74
-          anchor.x = W * 0.04 + Math.random() * Math.max(1, W * 0.92 - totalW)
-          anchor.y = H * yMin + Math.random() * Math.max(1, H * (yMax - yMin) - fontPx * 2)
-          anchor.angle = lines[cur].translation ? 0 : Math.random() * 20 - 10
-          if (lines[cur].translation) anchor.y = Math.max(0,Math.min(anchor.y, H - fontPx * 2.65))
+          const freeHeight=Math.max(0,H-block.height-12)
+          const low=Math.min(freeHeight,H*yMin)
+          anchor.x=W*.05+Math.random()*Math.max(0,W*.9-totalW)
+          anchor.y=low+Math.random()*Math.max(0,Math.min(freeHeight,H*yMax-block.height)-low)
+          // 多行作为整体布局。单行的旋转也要为左右端点预留空间。
+          const margin=Math.max(0,Math.min(anchor.y-8,freeHeight-anchor.y))
+          const tilt=block.rowCount>1?0:Math.min(9,margin/Math.max(1,totalW)*45)
+          anchor.angle=(Math.random()*2-1)*tilt
           const relX = (anchor.x + totalW / 2 - W / 2) / (W / 2)
           const relY = (anchor.y - H / 2) / (H / 2)
-          persp = { px: 0.00005 * relX, py: 0.0003 * relY, sx: 1 + 0.03 * Math.max(0, relX) }
+          persp = block.rowCount>1 ? {px:0,py:0,sx:1} : { px: 0.00005 * relX, py: 0.0003 * relY, sx: 1 + 0.03 * Math.max(0, relX) }
           shakes.length = 0
           for (let i = 0; i < chars.length; i++) shakes.push({ x: 0, y: 0, tx: 0, ty: 0 })
-          buildLineSprites(cfg)
+          buildLineSprites(cfg,block)
         }
       }
 
-      // ---- 逐字显现(100ms/字,由播放进度驱动) ----
       if (cur >= 0) {
-        charShown = Math.min(chars.length, Math.max(0, Math.floor((posMs - lines[cur].timeMs) / 100) + 1))
+        const duration = (lines[cur+1]?.timeMs ?? Infinity)-lines[cur].timeMs
+        charShown=visibleGlyphs(chars.length,posMs-lines[cur].timeMs,duration)
       }
 
       // ---- 抖动(143ms 节拍) ----
@@ -330,15 +336,15 @@ export function OverlayApp(): JSX.Element {
           ctx.drawImage(f.sprite, f.x, f.y)
         }
         ctx.globalAlpha = 1
-        if (cur >= 0 && charShown > 0) {
+        if (cur >= 0 && charShown > 0 && block) {
           const rad = (anchor.angle * Math.PI) / 180
           // 字符图片已经包含从顶边到基线的一段距离，这里只减去辉光留白。
-          let cursor = 0
           for (let i = 0; i < charShown && i < chars.length; i++) {
             const sp = charSprites[i]
-            if (!sp) { cursor += widths[i] ?? 0; continue }
+            if (!sp) continue
+            const cursor = block.glyphs[i].x
             const rx = cursor * Math.cos(rad)
-            const ry = cursor * Math.sin(rad)
+            const ry = cursor * Math.sin(rad) + block.glyphs[i].y
             const fw = Math.min(1.6, Math.max(0.6, 1 + persp.px * rx + persp.py * ry))
             const dx = anchor.x + (persp.sx * rx) / fw
             const dy = anchor.y + ry / fw
@@ -349,26 +355,8 @@ export function OverlayApp(): JSX.Element {
               dx + jx - GLOW_PAD / fw, dy + jy - GLOW_PAD / fw,
               sp.width / fw, sp.height / fw,
             )
-            cursor += widths[i] ?? 0
           }
-          const translation = lines[cur].translation
-          if (translation) {
-            const size = Math.max(16, fontPx * .7)
-            ctx.save()
-            ctx.font = fontOf(size)
-            const half = Math.min(W * .44, ctx.measureText(translation).width / 2)
-            const center = Math.min(W * .965 - half, Math.max(W * .035 + half, anchor.x + widths.reduce((a,b)=>a+b,0) / 2))
-            const y = anchor.y + Math.ceil(fontPx) + size + Math.max(9,fontPx * .48)
-            ctx.textBaseline = 'alphabetic'
-            ctx.textAlign = 'center'
-            ctx.lineJoin = 'round'
-            ctx.lineWidth = Math.max(2, size / 9)
-            ctx.strokeStyle = 'rgba(0,8,16,.86)'
-            ctx.fillStyle = cfg.color
-            ctx.strokeText(translation, center, y, W * .88)
-            ctx.fillText(translation, center, y, W * .88)
-            ctx.restore()
-          }
+          drawTranslation(ctx,block,cfg,anchor.x,anchor.y)
         }
       }
       return !paused || fading.length > 0

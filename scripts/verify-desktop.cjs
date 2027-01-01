@@ -24,8 +24,8 @@ const captured = process.env.LISN_QA_CAPTURE
 const live = process.env.LISN_QA_OFFICIAL === '1'
 const qaTrack = path.join(userData,'QA - Local.mp3')
 fs.copyFileSync(path.join(__dirname,'../../qa-local/tones/LISN - Tone 186.mp3'),qaTrack)
-fs.writeFileSync(qaTrack.replace(/\.mp3$/,'.lrc'),'[00:00.00]TEST 001\n[00:05.00]TEST 002\n[00:14.00]TEST 003')
-fs.writeFileSync(qaTrack.replace(/\.mp3$/,'.zh.lrc'),'[00:00.12]测试一\n[00:05.00]测试二\n[00:14.10]测试三')
+fs.writeFileSync(qaTrack.replace(/\.mp3$/,'.lrc'),'[00:00.00]TEST 001\n[00:05.00]TEST 002\n[00:14.00]TEST 003\n[00:16.00]A long layout test with enough words to span two rows and confirm the fast transition before the next label\n[00:17.20]TEST 005')
+fs.writeFileSync(qaTrack.replace(/\.mp3$/,'.zh.lrc'),'[00:00.12]测试一\n[00:05.00]测试二\n[00:14.10]测试三\n[00:16.00]这是一行用于检查独立折行和快速切换的中文测试文字，足够长以检验两行是否有重叠\n[00:17.20]测试五')
 fs.writeFileSync(path.join(userData,'settings.json'),JSON.stringify({autoCheckUpdates:false,downloadDir:userData,desktopLyrics:true,limbus:{position:'top'}}))
 const fixture = path.join(userData,'sources')
 fs.mkdirSync(fixture)
@@ -201,6 +201,29 @@ async function inspect() {
   await until(()=>run("document.querySelector('.fp-limbus canvas')?.dataset.rows==='2'"),'performance translation')
   await until(async()=>separate(await rowBands(run,'.fp-limbus canvas')),'overlapping bilingual performance')
   await picture(main,'bilingual-performance')
+  await run('A.currentTime=17.10;true')
+  await until(()=>run("Number(document.querySelector('.fp-limbus canvas')?.dataset.renderedRows)>=3"),'multi-row performance')
+  await until(()=>onOverlay("Number(document.querySelector('canvas')?.dataset.renderedRows)>=3"),'multi-row overlay')
+  await wait(1400)
+  for(const [execute,selector] of [[onOverlay,'canvas'],[run,'.fp-limbus canvas']]){
+    const rows=await rowBands(execute,selector)
+    assert(rows.length>=3,'长句没有独立折行')
+    const safe=await execute('('+(() => {
+      const c=document.querySelector('CANVAS_QA')
+      const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data
+      for(let i=3;i<d.length;i+=4)if(d[i]>205){
+        const pixel=(i-3)/4, x=pixel%c.width,y=Math.floor(pixel/c.width)
+        if(x<2||x>=c.width-2||y<2||y>=c.height-2)return false
+      }
+      return true
+    }).toString().replace('CANVAS_QA',selector)+')()')
+    assert(safe,'字形超出屏幕')
+  }
+  await picture(main,'wrapped-performance')
+  await picture(overlay,'wrapped-overlay')
+  test('原文和译文分别折行，短句切换前完成，无字形碰到画布边缘')
+  await run('A.currentTime=10;true')
+  await until(async()=>await onOverlay("document.querySelector('canvas')?.dataset.renderedRows")==='2','seek back')
   await change('zh')
   await until(()=>run("document.querySelector('.fp-limbus canvas')?.dataset.rows==='1'"),'one row')
   await run("document.querySelector('[title^=Limbus]').click();true")

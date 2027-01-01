@@ -175,3 +175,23 @@ test('账号曲目不把名称、歌手、编号外发给社区歌词和封面�
   assert.equal(calls,0)
   assert.throws(()=>grantedAudio({data:{...item('x'),id:undefined}},'12345','play'),AccountError)
 })
+
+import { lyricBlock, visibleGlyphs } from '../shared/lyricLayout'
+test('中外文独立排版，按单词折行并保留组合字符，一个时间点只排一个文本块',()=>{
+  const measure=(s:string,px:number)=>Array.from(s).length*px*.62
+  const line={text:'alpha bravo hotel india tango',translation:'双语测试文本并排显示'}
+  const b=lyricBlock(line,170,280,20,measure)
+  assert(b.width<=170 && b.height<=280 && b.rowCount>=3)
+  assert.equal(b.glyphs.map(x=>x.char).join('').replaceAll(' ',''),'alphabravohotelindiatango')
+  assert.equal(b.translation.map(x=>x.text).join(''),line.translation)
+  assert(b.translation[0].baseline>b.glyphs.at(-1)!.y+b.size)
+  const combined=lyricBlock({text:'e\u0301'},200,180,26,measure)
+  assert.equal(combined.glyphs.length,1)
+})
+test('快句在下句前显示完整，间奏不拉长逐字时间，反向拖动按实际进度还原',()=>{
+  assert.equal(visibleGlyphs(86,920,1000),86)
+  assert.equal(visibleGlyphs(86,200,1000),21)
+  assert.equal(visibleGlyphs(5,401,24000),5)
+  assert.equal(visibleGlyphs(5,-1,2200),0)
+  assert.equal(visibleGlyphs(0,200),0)
+})

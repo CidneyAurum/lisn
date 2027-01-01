@@ -1,3 +1,4 @@
+import { lyricBlock, visibleGlyphs, type LyricBlock } from '../../shared/lyricLayout'
 import { useEffect, useRef } from 'react'
 import type { LrcLine } from '../utils/lrc'
 
@@ -9,7 +10,7 @@ import type { LrcLine } from '../utils/lrc'
  */
 
 interface FadingLine {
-  chars: string[]
+  block: LyricBlock
   alpha: number
   y: number
   angle: number
@@ -57,6 +58,8 @@ export function LimbusPerformance({ lines, getPositionSec, onSeek }: Props) {
     let lastLineIdx = -1
     let renderedLines: LrcLine[] | null = null
     let shakeSeed: number[] = []
+    let activeBlock: LyricBlock | undefined
+    let blockKey = ''
 
     const setFont = (px: number) => {
       ctx.font = `bold ${px}px "Microsoft YaHei", "PingFang SC", sans-serif`
@@ -68,6 +71,7 @@ export function LimbusPerformance({ lines, getPositionSec, onSeek }: Props) {
       if (renderedLines !== lrcLines) {
         renderedLines = lrcLines
         lastLineIdx = -1
+        blockKey = ''
         fading.length = 0
       }
       const W = canvas.width
@@ -90,7 +94,7 @@ export function LimbusPerformance({ lines, getPositionSec, onSeek }: Props) {
         const cand = lrcLines[cur]
         if (!FILTER_RE.test(cand.text)) {
           line = cand
-          lineDur = Math.max(1500, (lrcLines[cur + 1]?.timeMs ?? posMs + 4000) - cand.timeMs)
+          lineDur = (lrcLines[cur + 1]?.timeMs ?? Infinity) - cand.timeMs
         }
       }
 
@@ -100,100 +104,96 @@ export function LimbusPerformance({ lines, getPositionSec, onSeek }: Props) {
       // 行切换:旧行推入淡出数组,重置抖动种子
       if (line && cur !== lastLineIdx) {
         const prevText = lastLineIdx >= 0 && lastLineIdx < lrcLines.length ? lrcLines[lastLineIdx].text : null
-        if (prevText && !FILTER_RE.test(prevText)) {
+        if (prevText && !FILTER_RE.test(prevText) && activeBlock?.rowCount===1 && !line.translation) {
           fading.push({
-            chars: Array.from(prevText),
+            block: activeBlock,
             alpha: 1,
-            y: H * 0.42,
+            y: (H-activeBlock.height)/2,
             angle: (Math.random() * 16 - 8) * Math.PI / 180,
           })
           if (fading.length > 4) fading.shift()
         }
-        const chars = Array.from(line.text)
-        shakeSeed = chars.map(() => Math.random() * Math.PI * 2)
         lastLineIdx = cur
       }
 
+      // 跳转或切换语言后不再显示已经过时的淡出行。
+      if (!line) { fading.length=0; lastLineIdx=-1; activeBlock=undefined; blockKey='' }
       // ---- 淡出的旧行(上升 + 淡出,微透视斜排) ----
       for (let fi = fading.length - 1; fi >= 0; fi--) {
         const f = fading[fi]
         f.alpha -= 0.012
         f.y -= 0.9
         if (f.alpha <= 0) { fading.splice(fi, 1); continue }
-        const fontPx = Math.min(40, Math.max(24, W / 30))
-        setFont(fontPx)
-        ctx.textBaseline = 'alphabetic'
-        let x = (W - ctx.measureText(f.chars.join('')).width) / 2
-        for (let i = 0; i < f.chars.length; i++) {
-          const ch = f.chars[i]
-          const cw = ctx.measureText(ch).width + 3
-          const rad = f.angle
-          const ox = i * cw * Math.cos(rad)
-          const oy = i * cw * Math.sin(rad)
-          ctx.save()
-          ctx.globalAlpha = Math.max(0, f.alpha)
-          ctx.fillStyle = STROKE_COLOR
-          ctx.fillText(ch, x + ox + 2, f.y + oy + 2)
-          ctx.fillStyle = TEXT_COLOR
-          ctx.globalAlpha = Math.max(0, f.alpha * 0.95)
-          ctx.fillText(ch, x + ox, f.y + oy)
-          ctx.restore()
-          x += cw
+        const b=f.block
+        setFont(b.size)
+        ctx.save()
+        ctx.globalAlpha=Math.max(0,f.alpha)*.62
+        ctx.translate(W/2,f.y)
+        ctx.rotate(f.angle)
+        ctx.textBaseline='alphabetic'
+        for (const glyph of b.glyphs) {
+          const x=glyph.x-b.width/2
+          const y=glyph.y+b.size
+          ctx.fillStyle=STROKE_COLOR
+          ctx.fillText(glyph.char,x+2,y+2)
+          ctx.fillStyle=TEXT_COLOR
+          ctx.fillText(glyph.char,x,y)
         }
+        ctx.restore()
       }
 
       // ---- 当前行(逐字显现 + 抖动) ----
       if (line) {
-        const chars = Array.from(line.text)
-        const shown = Math.min(
-          chars.length,
-          Math.ceil(((posMs - line.timeMs) / lineDur) * chars.length * 1.4)
-        )
-        let fontPx = Math.min(44, Math.max(22, W / 18))
-        setFont(fontPx)
-        const estimate = ctx.measureText(line.text).width + chars.length * 4
-        if (estimate > W * .93) fontPx = Math.max(13, fontPx * (W * .93) / estimate)
-        setFont(fontPx)
-        ctx.textBaseline = 'alphabetic'
-        const widths = chars.map(ch => ctx.measureText(ch).width + 4)
-        const totalW = widths.reduce((a, b) => a + b, 0)
-        let x = (W - totalW) / 2
-        const y = line.translation ? H * .44 : H * .52
-
-        for (let i = 0; i < chars.length; i++) {
-          const cw = widths[i]
+        const key=[cur,W,H].join('/')
+        if(!activeBlock||blockKey!==key) {
+          activeBlock=lyricBlock(line,W*.89,H*.86,Math.min(44,Math.max(22,W/18)),(ch,px)=>{
+            setFont(px)
+            return ctx.measureText(ch).width
+          })
+          shakeSeed=activeBlock.glyphs.map(()=>Math.random()*Math.PI*2)
+          canvas.dataset.renderedRows=String(activeBlock.rowCount)
+          blockKey=key
+        }
+        const b=activeBlock
+        const left=(W-b.width)/2
+        const top=(H-b.height)/2
+        const shown=visibleGlyphs(b.glyphs.length,posMs-line.timeMs,lineDur)
+        setFont(b.size)
+        ctx.textBaseline='alphabetic'
+        for (const [i,glyph] of b.glyphs.entries()) {
+          const x=left+glyph.x
+          const y=top+glyph.y+b.size
           const jx = Math.sin(now / 90 + shakeSeed[i] * 7) * 2.2
           const jy = Math.cos(now / 110 + shakeSeed[i] * 11) * 1.6
           if (i < shown) {
             ctx.save()
             ctx.globalAlpha = 0.85
             ctx.fillStyle = STROKE_COLOR
-            ctx.fillText(chars[i], x + jx + 2.5, y + jy + 2.5)
+            ctx.fillText(glyph.char, x + jx + 2.5, y + jy + 2.5)
             ctx.fillStyle = '#0d0d0d'
             ctx.globalAlpha = 0.6
-            ctx.fillText(chars[i], x + jx + 1.2, y + jy + 1.2)
+            ctx.fillText(glyph.char, x + jx + 1.2, y + jy + 1.2)
             ctx.fillStyle = TEXT_COLOR
             ctx.globalAlpha = 1
-            ctx.fillText(chars[i], x + jx, y + jy)
+            ctx.fillText(glyph.char, x + jx, y + jy)
             ctx.restore()
           } else {
             ctx.save()
             ctx.globalAlpha = 0.12
             ctx.fillStyle = TEXT_COLOR
-            ctx.fillText(chars[i], x, y)
+            ctx.fillText(glyph.char, x, y)
             ctx.restore()
           }
-          x += cw
         }
-        if (line.translation) {
+        if (b.translation.length) {
           ctx.save()
-          setFont(Math.max(14, Math.min(26, fontPx * .78)))
+          setFont(b.translationSize)
           ctx.textAlign = 'center'
-          ctx.textBaseline = 'middle'
+          ctx.textBaseline = 'alphabetic'
           ctx.fillStyle = '#f3deac'
           ctx.shadowColor = '#0a0a0a'
           ctx.shadowBlur = 6
-          ctx.fillText(line.translation, W / 2, y + fontPx * 1.45, W * .92)
+          for (const row of b.translation) ctx.fillText(row.text,W/2,top+row.baseline,b.width)
           ctx.restore()
         }
       }

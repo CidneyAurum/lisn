@@ -1,3 +1,5 @@
+import { OfficialTrackLinks } from './OfficialAccounts'
+import { Artwork } from './Artwork'
 import { useEffect, useState } from 'react'
 import { Play, Pause, SkipBack, SkipForward, X, Volume2, Repeat, Repeat1, Shuffle, Loader2, Plus } from 'lucide-react'
 import { useStore, getAudio } from '../stores/store'
@@ -42,16 +44,14 @@ export function FullPlayer(): JSX.Element {
 
   return (
     <div className="full-player">
-      {current?.picUrl && <img className="fp-bg" src={current.picUrl} alt="" />}
+      <Artwork song={current} className="fp-bg" eager background />
       <div className="fp-shade" />
 
       <button className="fp-close" onClick={() => setFullPlayer(false)} title="退出全屏 (Esc)"><X size={22} /></button>
 
       <div className="fp-body">
         <div className="fp-cover">
-          {current?.picUrl
-            ? <img src={current.picUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 'var(--r-lg)' }} />
-            : <div className="vinyl"><div className="vinyl-label"><span>聆</span><small>L I S N</small></div></div>}
+          <Artwork song={current} eager fallback={<div className="vinyl"><div className="vinyl-label"><span>聆</span><small>L I S N</small></div></div>} />
         </div>
         <div className="fp-right">
           <div className="fp-title" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -97,6 +97,7 @@ export function FullPlayer(): JSX.Element {
           </div>
           <div className="fp-quality">
             <PlaybackFeedback full />
+            <OfficialTrackLinks song={current} />
             {!local && <button className="fp-limbus-btn" title="切换首选音质" onClick={() => {
               const state = useStore.getState()
               state.setQuality(state.quality === '128k' ? '320k' : state.quality === '320k' ? 'flac' : '128k')

@@ -15,7 +15,8 @@ import { LibraryView } from './views/LibraryView'
 import { SourceCenterView } from './views/SourceCenterView'
 import { SettingsView } from './views/SettingsView'
 import { getAudio } from './stores/store'
-import { useSongLyrics } from './hooks/useSongLyrics'
+import { useLyricsState } from './hooks/useSongLyrics'
+import { artworkUrls } from './utils/artwork'
 import { useLimbusVisible } from './hooks/useLimbusVisible'
 
 export function App(): JSX.Element {
@@ -25,7 +26,7 @@ export function App(): JSX.Element {
   const playing = useStore(s => s.playing)
   const fullPlayer = useStore(s => s.fullPlayer)
   const limbusOnLocal = useLimbusVisible()
-  const overlayLyrics = useSongLyrics(limbusOnLocal ? current : null)
+  const { lines: overlayLyrics, loading: lyricLoading } = useLyricsState(limbusOnLocal ? current : null)
   const limbusConfig = useStore(s => (s.settings as any)?.limbus)
   const refreshSources = useStore(s => s.refreshSources)
   const refreshSettings = useStore(s => s.refreshSettings)
@@ -42,10 +43,14 @@ export function App(): JSX.Element {
       else if (action === 'next') st.playNext()
       else if (action === 'prev') st.playPrev()
     })
+    const offOfficial = window.glass.onOfficialAudio(() => {
+      const st = useStore.getState()
+      if (st.playing || st.loading) st.pause()
+    })
     const offSources = window.glass.onSourcesChanged(snap => useStore.setState({ sources: snap }))
     const offPl = window.glass.onPlaylistsChanged(list => useStore.setState({ playlists: list }))
     void useStore.getState().refreshPlaylists()
-    return () => { offQueue(); offTray(); offSources(); offPl() }
+    return () => { offQueue(); offTray(); offSources(); offPl(); offOfficial() }
   }, [refreshSources, refreshSettings, refreshDownloads])
 
   // 系统媒体会话(SMTC):媒体键 + 系统媒体浮层
@@ -67,11 +72,12 @@ export function App(): JSX.Element {
 
   useEffect(() => {
     if (!('mediaSession' in navigator)) return
+    const picture = artworkUrls(current)[0]
     navigator.mediaSession.metadata = current ? new MediaMetadata({
       title: current.name,
       artist: current.artist,
       album: current.album ?? '',
-      artwork: current.picUrl ? [{ src: current.picUrl, sizes: '512x512' }] : []
+      artwork: picture ? [{ src: picture, sizes: '512x512' }] : []
     }) : null
   }, [current])
 
@@ -84,7 +90,7 @@ export function App(): JSX.Element {
   useEffect(() => {
     const pushLyrics = () => {
       if (!limbusOnLocal) return
-      window.glass.overlayPushLyrics({ lines: overlayLyrics, title: current?.name ?? '', artist: current?.artist ?? '' })
+      window.glass.overlayPushLyrics({ lines: overlayLyrics, loading: lyricLoading, title: current?.name ?? '', artist: current?.artist ?? '' })
       window.glass.overlayPushPos(getAudio().currentTime)
     }
     pushLyrics()
@@ -93,7 +99,7 @@ export function App(): JSX.Element {
       window.glass.overlaySetConfig(cfg)
     })
     return () => { off(); offCfg() }
-  }, [current?.key, current?.name, current?.artist, overlayLyrics, limbusOnLocal])
+  }, [current?.key, current?.name, current?.artist, overlayLyrics, lyricLoading, limbusOnLocal])
   useEffect(() => {
     if (!limbusOnLocal) return
     const audio = getAudio()

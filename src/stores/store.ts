@@ -332,7 +332,7 @@ export const useStore = create<AppState>((set, get) => ({
   refreshSources: async () => set({ sources: await window.glass.sources() }),
   refreshSettings: async () => {
     const s = await window.glass.getSettings()
-    if (s.retiredPin && !get().settings) get().showToast('原锁定音源已被上游归档或下架，已恢复自动选择')
+    if (s.retiredPin && !get().settings) get().showToast('原锁定项已退出播放列表，已恢复自动选择')
     set({ settings: s, quality: s.quality, playMode: s.playMode ?? 'loop', pinnedSourceId: s.mode === 'manual' ? s.pinnedProviderId ?? null : null })
   },
   refreshLibrary: async () => set({ library: await window.glass.libraryScan() }),

@@ -1,9 +1,10 @@
+import { OfficialAccounts } from '../components/OfficialAccounts'
 import { useEffect, useState } from 'react'
 import { Radio, ListMusic, RefreshCw, ArrowUp, ArrowDown, Plus, ChevronDown, Zap, TestTube, RotateCcw, Loader2, Pin, Activity } from 'lucide-react'
 import { useStore } from '../stores/store'
 import type { ProviderSnapshot, SourcesSnapshot } from '../types'
 import { motion, AnimatePresence } from 'framer-motion'
-import { retired } from '../../shared/sourcePolicy'
+import { retired, metadataPreset } from '../../shared/sourcePolicy'
 import lxCatalog from '../../shared/lx-catalog.json'
 import musicCatalog from '../../shared/musicfree-subscription.json'
 
@@ -33,6 +34,7 @@ function status(row: Source) {
   if (!row.enabled) return ['disabled', '已停用']
   if (row.loadFailed) return ['error', '加载失败']
   if (!h) return ['waiting', '等待加载']
+  if (row.provider?.caps.metadataOnly) return h.status === 'error' ? ['error', '检索失败'] : ['unknown', '仅检索和歌词']
   if ((h.lastPlaybackFailure ?? 0) > (h.lastPlaybackOk ?? 0)) return ['error', '上次播放失败']
   if (h.lastPlaybackOk) return ['ok', '播放已验证']
   return ['unknown', '尚未播放']
@@ -59,9 +61,9 @@ export function SourceCenterView(): JSX.Element {
   const subscription = snapshot.mfEntries.filter(e=>e.id.startsWith('sub-'))
   const subscriptionReady = subscription.filter(e=>e.loaded)
   const packs = snapshot.lxEntries.filter(e=>e.id.startsWith('pack-'))
-  const extra = snapshot.mfEntries.filter(e=>e.id.startsWith('extra-'))
+  const playback = ready.filter(row => !row.provider?.caps.metadataOnly)
   const lxReady = packs.filter(e=>e.loaded).length
-  const confirmed = ready.filter(r => status(r)[0] === 'ok')
+  const confirmed = playback.filter(r => status(r)[0] === 'ok')
   const issues = rows.filter(r => status(r)[0] === 'error')
   const visible = filter === 'all' ? rows : filter === 'ready' ? ready : issues
   const work = async (id: string, action: () => Promise<void>) => {
@@ -93,7 +95,7 @@ export function SourceCenterView(): JSX.Element {
     else await window.glass.setHttpEnabled(row.id, enable)
   }
   const reorder = async (from: number, by: number) => {
-    const order = ready.map(p => p.id)
+    const order = playback.map(p => p.id)
     const to = from + by
     if (from < 0 || to < 0 || to >= order.length) return
     ;[order[from], order[to]] = [order[to], order[from]]
@@ -115,12 +117,12 @@ export function SourceCenterView(): JSX.Element {
     const num=kind==='lx'?last.lxEntries.filter(x=>x.id.startsWith('pack-')&&x.loaded).length:
       last.mfEntries.filter(x=>x.id.startsWith('sub-')&&x.loaded).length
     setFilter('ready')
-    showToast('新插件已加载 '+num+' / '+(kind==='lx'?packs.length:subscription.length)+'，播放需实际验证')
+    showToast((kind==='lx'?'播放脚本':'检索插件')+'已加载 '+num+' / '+(kind==='lx'?packs.length:subscription.length))
   }
   const actionLabel = pinned ? '已锁定 ' + (rows.find(r => r.id === pinned)?.name ?? '不可用音源') : '自动选择'
   return <div className="source-page">
     <div className="source-heading">
-      <div><h1>音源中心</h1><p>本次运行已加载 {ready.length} 个音源，{confirmed.length} 个实际播放过。</p></div>
+      <div><h1>音源中心</h1><p>播放源 {playback.length} · 本次已播放 {confirmed.length} · 检索与歌词 {ready.length - playback.length}</p></div>
       <div className="spacer" />
       <button className="mini-btn" disabled={!!busy || !ready.length} onClick={() => void work('test', checkAll)}>
         {busy === 'test' ? <Loader2 size={14} className="spin" /> : <TestTube size={14} />}检测接口
@@ -132,31 +134,27 @@ export function SourceCenterView(): JSX.Element {
       <button className="mini-btn primary" onClick={() => setShowAdd(!showAdd)}><Plus size={15} />添加音源</button>
     </div>
     <AnimatePresence>{showAdd && <AddSourcePanel onDone={() => setShowAdd(false)} />}</AnimatePresence>
+    <OfficialAccounts />
     <div className="selection-mode">
       <span className="shelf-icon">{pinned ? <Pin /> : <Radio />}</span>
       <div><strong>{actionLabel}</strong>
-        <p>{pinned ? '仅使用选定音源。遇到故障时可切回自动选择。' : '优先使用最近播放成功的音源。接口检测只检查脚本或搜索能力。'}</p>
+        <p>{pinned ? '仅使用选定音源。遇到故障时可切回自动选择。' : '优先使用近期播放成功的来源。接口检测仅验证连接或脚本。'}</p>
       </div>
       {pinned && <button className="mini-btn primary unlock-source" onClick={() => void select(null)}>切回自动</button>}
     </div>
-    {!!subscription.length && <div className="selection-mode subscription-panel">
+    {subscriptionReady.length < subscription.length && <div className="selection-mode subscription-panel">
       <span className="shelf-icon"><ListMusic size={18}/></span>
-      <div><strong>MusicFree 五平台订阅 · {subscriptionReady.length} / {subscription.length} 已加载</strong>
-        <p>网易云、QQ 音乐、酷我、酷狗、咪咕 · hebijunge 社区清单。启用时下载已核对版本，逐项校验。仅限有权使用的曲目。</p>
-      </div>
-      <button className="mini-btn primary" disabled={!!busy || subscriptionReady.length===subscription.length}
-        onClick={()=>void work('subscription',()=>installGroup('mf'))}>{busy==='subscription'?'正在校验…':subscriptionReady.length===subscription.length?'已加载':'启用五平台'}</button>
+      <div><strong>检索与歌词 · {subscriptionReady.length} / {subscription.length} 已加载</strong>
+        <p>用网易云和 QQ 音乐查找歌曲、封面与同步歌词。</p></div>
+      <button className="mini-btn" disabled={!!busy || subscriptionReady.length===subscription.length}
+        onClick={()=>void work('subscription',()=>installGroup('mf'))}>{busy==='subscription'?'正在校验…':'启用检索插件'}</button>
     </div>}
-    {!!packs.length && <div className="selection-mode lx-bundle">
+    {lxReady < packs.length && <div className="selection-mode lx-bundle">
       <span className="shelf-icon"><Radio size={18}/></span>
-      <div><strong>洛雪 LX 扩展 · {lxReady} / {packs.length} 已加载</strong>
-        <p>{lxCatalog.map(e=>e.name).join('、')}。仅在启用后下载和执行第三方脚本。</p></div>
+      <div><strong>在线播放 · {lxCatalog.map(e=>e.name).join('、')}</strong>
+        <p>启用时从 GitHub 下载并校验第三方脚本。只播放你有权收听的内容。</p></div>
       <button className="mini-btn primary" disabled={!!busy||lxReady===packs.length} onClick={()=>void work('lx-pack',()=>installGroup('lx'))}>
-        {busy==='lx-pack'?'正在校验…':lxReady===packs.length?'已加载':'启用 LX 扩展'}</button>
-    </div>}
-    {!!extra.length && <div className="source-more">
-      <span>汽水、B 站、5sing、街声等 {extra.length} 个可选插件，可在插件管理中单独启用</span>
-      <button className="mini-btn" onClick={()=>setFilter('all')}>插件管理</button>
+        {busy==='lx-pack'?'正在校验…':'启用星澜'}</button>
     </div>}
     <div className="source-tabs">
       {([['ready', '已加载', ready.length], ['all', '插件管理', rows.length], ['issue', '需处理', issues.length]] as const).map(([id, title, count]) =>
@@ -165,7 +163,8 @@ export function SourceCenterView(): JSX.Element {
     {visible.map(row => {
       const p = row.provider
       const h = p?.health
-      const index = ready.findIndex(v => v.id === row.id)
+      const metadata = metadataPreset(row.id) || p?.caps.metadataOnly
+      const index = playback.findIndex(v => v.id === row.id)
       const [state, label] = status(row)
       const open = expanded === row.id
       const script = row.family === 'LX' || row.family === 'MusicFree'
@@ -174,13 +173,13 @@ export function SourceCenterView(): JSX.Element {
           <button className="source-name" aria-expanded={open} onClick={() => setExpanded(open ? null : row.id)}>
             <span className="order-index">{index < 0 ? '—' : String(index + 1).padStart(2, '0')}</span>
             <span className="provider-name"><strong>{row.name}</strong>
-              <small>{row.family}{row.version ? '  v' + row.version.replace(/^v/i,'') : ''}{p ? '  ·  ' + p.caps.qualities.filter(q=>['flac','128k','320k'].includes(q)).map(q => q.toUpperCase()).join(' / ') : ''}</small>
+              <small>{row.family}{row.version ? '  v' + row.version.replace(/^v/i,'') : ''}{p && !metadata ? '  ·  ' + p.caps.qualities.filter(q=>['flac','128k','320k'].includes(q)).map(q => q.toUpperCase()).join(' / ') : ''}</small>
             </span>
           </button>
           <span className={'provider-health ' + state}><i />{label}</span>
           <div className="source-controls">
             {busy === row.id && <Loader2 size={15} className="spin" />}
-            {p && <button className={'mini-btn' + (pinned === row.id ? ' primary' : '')} disabled={!!busy}
+            {p && !metadata && <button className={'mini-btn' + (pinned === row.id ? ' primary' : '')} disabled={!!busy}
               onClick={() => void work(row.id, () => select(pinned === row.id ? null : row.id))}>
               <Pin size={13} />{pinned === row.id ? '解锁' : stage === 'failed' ? '锁定并重试' : '锁定'}
             </button>}
@@ -197,16 +196,15 @@ export function SourceCenterView(): JSX.Element {
           {row.id.startsWith('lx:pack-') && <span>固定版本 · {lxCatalog.find(v=>'lx:'+v.id===row.id)?.repo}</span>}
           {musicCatalog.plugins.some(v=>'mf:'+v.id===row.id) && <span>hebijunge / MusicFree · SHA-256 校验</span>}
           {retired.has(row.id) && <span>{retired.get(row.id)}，旧锁定已恢复自动。</span>}
-          {row.id === 'lx:qdy' && row.version?.startsWith('9.3') && <span>旧版可能返回账号提示音，建议升级到已核对的 9.7。</span>}
-          <span><Activity size={14} />播放成功 {h?.playbackOk ?? 0} 次 · 中断或失败 {h?.playbackFailures ?? 0} 次</span>
+          {!metadata && <span><Activity size={14} />播放成功 {h?.playbackOk ?? 0} 次 · 中断或失败 {h?.playbackFailures ?? 0} 次</span>}
           {!!p && <span>平台  {p.caps.platforms.join(' / ')}</span>}
           {row.repo && <span>{row.repo}</span>}
           {row.date && <span>仓库更新 {row.date.slice(0, 10)}</span>}
           <div>
             {p && <>
               <button className="mini-btn" disabled={!!busy} onClick={() => void work(row.id, async () => { await test(row) })}>检测接口</button>
-              <button className="mini-btn" disabled={!!busy || index === 0} onClick={() => void work(row.id, () => reorder(index, -1))}><ArrowUp size={13} />优先</button>
-              <button className="mini-btn" disabled={!!busy || index === ready.length - 1} onClick={() => void work(row.id, () => reorder(index, 1))}><ArrowDown size={13} />后移</button>
+              {!metadata && <><button className="mini-btn" disabled={!!busy || index === 0} onClick={() => void work(row.id, () => reorder(index, -1))}><ArrowUp size={13} />优先</button>
+              <button className="mini-btn" disabled={!!busy || index === playback.length - 1} onClick={() => void work(row.id, () => reorder(index, 1))}><ArrowDown size={13} />后移</button></>}
             </>}
             {script && row.enabled && <>
               <button className="mini-btn" disabled={!!busy} onClick={() => void work(row.id, async () => {
@@ -255,7 +253,7 @@ function AddSourcePanel({ onDone }: { onDone: () => void }): JSX.Element {
         name: name.trim() || '自定义 HTTP 音源',
         urlTemplate: tpl.trim(),
         headers: key.trim() ? { 'X-Request-Key': key.trim() } : undefined,
-        platforms: ['kw', 'kg', 'tx', 'wy', 'mg'],
+        platforms: ['kw', 'kg', 'tx', 'wy'],
         enabled: true
       })
       showToast(r.ok ? '已添加：' + r.detail : '添加失败：' + r.detail)

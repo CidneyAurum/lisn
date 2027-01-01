@@ -31,6 +31,6 @@ export const LyricLines = memo(function LyricLines({ lines, className, size }: {
   }, [index, lines])
   return <div className={className} ref={listRef} style={size ? { ['--lrc-size' as string]: size + 'px' } : undefined}>
     {lines.length ? lines.map((line, i) => <LyricRow key={i} line={line} active={i === index} />)
-      : <div className="fp-nolrc">暂无歌词,播放中可尝试切歌获取</div>}
+      : <div className="fp-nolrc">暂无同步歌词，稍后会自动重试</div>}
   </div>
 })

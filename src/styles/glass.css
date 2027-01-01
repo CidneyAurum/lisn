@@ -377,7 +377,6 @@ input, select { font-family: inherit; }
 .src-badge.plat-kw { background: rgba(255, 179, 64, 0.1); color: #ffc770; border-color: rgba(255, 179, 64, 0.25); }
 .src-badge.plat-tx { background: rgba(94, 200, 255, 0.1); color: #7ec9ff; border-color: rgba(94, 200, 255, 0.25); }
 .src-badge.plat-kg { background: rgba(57, 197, 187, 0.1); color: #56d9cf; border-color: rgba(57, 197, 187, 0.28); }
-.src-badge.plat-mg { background: rgba(50, 208, 116, 0.1); color: #6fe0a0; border-color: rgba(50, 208, 116, 0.25); }
 
 /* ============ 播放 Dock ============ */
 .dock {

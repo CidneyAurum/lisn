@@ -37,7 +37,7 @@ export interface ProviderSnapshot {
   id: string
   name: string
   kind: 'gd' | 'lx-script' | 'musicfree-plugin' | 'http-api' | 'custom'
-  caps: { platforms: string[]; qualities: string[]; supportsSearch: boolean }
+  caps: { platforms: string[]; qualities: string[]; supportsSearch: boolean; metadataOnly?: boolean }
   health: SourceHealth
 }
 
@@ -99,6 +99,7 @@ export interface Settings {
   intervalMs: number
   autoCheckUpdates: boolean
   playMode: 'loop' | 'one' | 'shuffle'
+  desktopLyrics?: boolean
   limbus?: { color: string; stroke: string; fontSize: number; glow: boolean; position: 'top' | 'center' | 'bottom' }
 }
 
@@ -140,6 +141,8 @@ export interface UserPlaylist {
 }
 
 export interface GlassApi {
+  openOfficial(target: import('../shared/official').OfficialTarget): Promise<void>
+  onOfficialAudio(cb: () => void): () => void
   devFixture?: boolean
   search(keyword: string, page?: number): Promise<SearchPage>
   resolve(song: Song, quality: string, pinnedProviderId?: string | null, options?: PlaybackOptions): Promise<StreamTicket>
@@ -192,7 +195,7 @@ export interface GlassApi {
   maximize(): void
   close(): void
   onQueue(cb: (items: DownloadItem[]) => void): () => void
-  overlayPushLyrics(data: { lines: { timeMs: number; text: string }[]; title: string; artist: string }): void
+  overlayPushLyrics(data: { loading?: boolean; lines: { timeMs: number; text: string }[]; title: string; artist: string }): void
   overlayPushPos(sec: number): void
   overlaySetPos(pos: string): void
   onLimbusState(cb: (visible: boolean) => void): () => void

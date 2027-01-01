@@ -1,3 +1,4 @@
+import { registerOfficialPages } from './officialPages'
 import { app, BrowserWindow, Tray, Menu, ipcMain } from 'electron'
 import path from 'node:path'
 import { SourceRegistry } from './sources/registry'
@@ -160,6 +161,7 @@ app.whenReady().then(async () => {
   const downloads = new DownloadManager(registry, settings, broadcast)
   const playlists = new PlaylistStore(path.join(userData, 'playlists.json'))
 
+  registerOfficialPages(() => win)
   registerIpc({
     getWin: () => win,
     registry, lx, mf, settings, downloads, mediaServer,
@@ -169,61 +171,113 @@ app.whenReady().then(async () => {
   })
 
   // ---- 桌面歌词悬浮窗(limbus 演出 overlay) ----
-  const sendToOverlay = (ch: string, payload: unknown) => {
-    if (limbusOverlay && !limbusOverlay.isDestroyed()) limbusOverlay.webContents.send(ch, payload as any)
+  // 区分用户要求的状态和窗口创建中的瞬时状态。两个窗口都可能先加载完。
+  let enabled = settings.get().desktopLyrics === true
+  let overlayReady = false
+  let latestLyrics: unknown
+  let latestTime = 0
+  const notify = () => {
+    if (win && !win.isDestroyed()) win.webContents.send('limbus:state', enabled)
   }
-  ipcMain.on('overlay:lyrics', (_e, data) => sendToOverlay('overlay:lyrics', data))
-  ipcMain.on('overlay:pos', (_e, sec) => sendToOverlay('overlay:pos', sec))
-  ipcMain.on('limbus:setPos', (_e, pos: string) => placeLimbusOverlay())
-  ipcMain.on('limbus:setConfig', (_e, cfg) => {
-    settings.patch({ limbus: cfg as any })
-    if (limbusOverlay && !limbusOverlay.isDestroyed()) limbusOverlay.webContents.send('limbus:config', cfg)
+  const sendToOverlay = (ch: string, payload: unknown) => {
+    if (enabled && overlayReady && limbusOverlay && !limbusOverlay.isDestroyed())
+      limbusOverlay.webContents.send(ch, payload)
+  }
+  const replayOverlay = () => {
+    if (!enabled) return
+    sendToOverlay('limbus:config', settings.get().limbus ?? {})
+    if (latestLyrics) sendToOverlay('overlay:lyrics', latestLyrics)
+    sendToOverlay('overlay:pos', latestTime)
+    if (win && !win.isDestroyed()) win.webContents.send('overlay:repush')
+  }
+  ipcMain.on('overlay:lyrics', (e, data) => {
+    if (e.sender !== win?.webContents || !enabled) return
+    latestLyrics = data
+    sendToOverlay('overlay:lyrics', data)
+  })
+  ipcMain.on('overlay:pos', (e, sec) => {
+    if (e.sender !== win?.webContents || !enabled || !Number.isFinite(sec)) return
+    latestTime = Math.max(0, sec)
+    sendToOverlay('overlay:pos', latestTime)
+  })
+  ipcMain.on('limbus:setPos', () => placeLimbusOverlay())
+  ipcMain.on('limbus:setConfig', (e, cfg) => {
+    if (e.sender !== win?.webContents || !cfg || typeof cfg !== 'object') return
+    settings.patch({ limbus: cfg })
+    sendToOverlay('limbus:config', cfg)
   })
   ipcMain.on('diag:log', (_e, msg: string) => diagLog('[renderer] ' + String(msg).slice(0, 400)))
-  ipcMain.on('overlay:ready', () => {
-    win?.webContents.send('overlay:repush')
-    if (limbusOverlay && !limbusOverlay.isDestroyed()) limbusOverlay.webContents.send('limbus:config', settings.get().limbus)
+  ipcMain.on('overlay:ready', (e) => {
+    if (limbusOverlay?.webContents !== e.sender) return
+    overlayReady = true
+    replayOverlay()
+    diagLog('[lyrics] overlay-ready')
   })
-  ipcMain.handle('limbus:visible', () => !!(limbusOverlay && !limbusOverlay.isDestroyed() && limbusOverlay.isVisible()))
-  ipcMain.handle('limbus:toggle', () => {
+  ipcMain.handle('limbus:visible', () => enabled)
+  const showLyrics = () => {
     if (limbusOverlay && !limbusOverlay.isDestroyed()) {
-      limbusOverlay.isVisible() ? limbusOverlay.hide() : limbusOverlay.show()
-    } else {
-      const { screen } = require('electron')
-      const wa = screen.getPrimaryDisplay().workArea
-      const ow = new BrowserWindow({
-        width: wa.width, height: wa.height, x: wa.x, y: wa.y,
-        transparent: true, frame: false, hasShadow: false, show: false,
-        alwaysOnTop: true, skipTaskbar: true, resizable: false,
-        webPreferences: {
-          preload: path.join(__dirname, '../preload/index.js'),
-          contextIsolation: true, nodeIntegration: false, sandbox: true
-        }
-      })
-      limbusOverlay = ow
-      ow.setAlwaysOnTop(true, 'screen-saver')
-      ow.setIgnoreMouseEvents(true, { forward: true })  // 整窗永久点击穿透,不遮挡任何操作
-      ow.webContents.once('did-finish-load', () => {
-        ow.webContents.send('limbus:config', settings.get().limbus)
-      })
-      // 屏幕变化(插拔显示器)时重铺工作区
-      try {
-        screen.on('display-metrics-changed', () => placeLimbusOverlay())
-      } catch { /* ignore */ }
-      ow.loadFile(path.join(__dirname, '../renderer/index.html'), { hash: 'overlay' })
-      ow.once('ready-to-show', () => ow.show())
-      ow.on('show', () => win?.webContents.send('limbus:state', true))
-      ow.on('hide', () => win?.webContents.send('limbus:state', false))
-      ow.on('closed', () => {
-        if (limbusOverlay === ow) { limbusOverlay = null; win?.webContents.send('limbus:state', false) }
-      })
+      placeLimbusOverlay()
+      limbusOverlay.showInactive()
+      replayOverlay()
+      return
     }
-    const visible = !!(limbusOverlay && limbusOverlay.isVisible())
-    win?.webContents.send('limbus:state', visible)
-    return visible
+    const { screen } = require('electron') as typeof import('electron')
+    const wa = screen.getPrimaryDisplay().workArea
+    const ow = new BrowserWindow({
+      ...wa, transparent: true, frame: false, hasShadow: false, show: false,
+      alwaysOnTop: true, skipTaskbar: true, resizable: false, focusable: false,
+      webPreferences: {
+        preload: path.join(__dirname, '../preload/index.js'),
+        contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false
+      }
+    })
+    limbusOverlay = ow
+    overlayReady = false
+    ow.setAlwaysOnTop(true, 'screen-saver')
+    ow.setIgnoreMouseEvents(true, { forward: true })
+    screen.on('display-metrics-changed', placeLimbusOverlay)
+    ow.on('closed', () => {
+      screen.off('display-metrics-changed', placeLimbusOverlay)
+      if (limbusOverlay !== ow) return
+      limbusOverlay = null
+      overlayReady = false
+      if (!quitting) { enabled = false; notify() }
+    })
+    ow.webContents.on('did-start-loading', () => { overlayReady = false })
+    ow.webContents.on('did-finish-load', () => {
+      if (enabled && !ow.isDestroyed()) { ow.showInactive(); notify(); replayOverlay() }
+    })
+    ow.webContents.once('render-process-gone', () => {
+      if (!quitting && !ow.isDestroyed()) { diagLog('[lyrics] renderer-reload'); ow.webContents.reload() }
+    })
+    void ow.loadFile(path.join(__dirname, '../renderer/index.html'), { hash: 'overlay' }).catch(() => {
+      diagLog('[lyrics] load-failed')
+      if (!ow.isDestroyed()) ow.destroy()
+    })
+  }
+  ipcMain.handle('limbus:toggle', () => {
+    enabled = !enabled
+    try {
+      if (enabled) showLyrics()
+      else {
+        latestLyrics = undefined
+        latestTime = 0
+        limbusOverlay?.hide()
+      }
+      settings.patch({ desktopLyrics: enabled })
+    } catch (error) {
+      enabled = !!limbusOverlay?.isVisible()
+      notify()
+      throw error
+    }
+    notify()
+    return enabled
   })
 
   await createWindow()
+  if (enabled) {
+    try { showLyrics() } catch { enabled = false; notify(); diagLog('[lyrics] startup-failed') }
+  }
 
   // 系统托盘
   try {
@@ -266,7 +320,6 @@ app.whenReady().then(async () => {
     console.log('[sources] lx loaded:', JSON.stringify(lxR.ok), 'failed:', JSON.stringify(lxR.failed))
     console.log('[sources] mf loaded:', JSON.stringify(mfR.ok), 'failed:', JSON.stringify(mfR.failed))
     if (settings.get().autoCheckUpdates) {
-      void lx.refreshReviewedSnapshot().then(changed => { if (changed) refreshSources() })
       void Promise.allSettled([lx.checkUpdates(), mf.checkUpdates()]).then(refreshSources)
     }
   })

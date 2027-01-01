@@ -188,7 +188,7 @@ export function registerIpc(deps: IpcDeps): void {
   })
   ipcMain.handle('sources:setMode', (_e, mode: 'auto' | 'manual', id?: string | null) => {
     const pinnedProviderId = mode === 'manual' ? id ?? null : null
-    if (pinnedProviderId && !registry.providers.some(p => p.id === pinnedProviderId)) throw new Error('该音源尚未就绪')
+    if (pinnedProviderId && !registry.providers.some(p => p.id === pinnedProviderId && !p.caps.metadataOnly)) throw new Error('该音源尚未就绪')
     registry.mode = pinnedProviderId ? 'manual' : 'auto'
     settings.patch({ mode: registry.mode, pinnedProviderId })
     deps.broadcast('sources:changed', sourcesSnapshot())

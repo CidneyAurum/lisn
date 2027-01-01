@@ -1,3 +1,4 @@
+import { Artwork } from '../components/Artwork'
 import { useEffect, useRef, useState } from 'react'
 import { CalendarDays, Shuffle, Play, Loader2, ChevronRight, Plus, ListMusic, Heart, History, Library, Import, ArrowUpRight, Headphones, AudioLines } from 'lucide-react'
 import { useStore } from '../stores/store'
@@ -149,10 +150,10 @@ export function DiscoverView(): JSX.Element {
           </div>
           {mine.length ? <div className="home-playlists">
             {mine.map((p, i) => {
-              const cover = p.cover ?? p.songs.find(s => s.picUrl)?.picUrl
+              const first = p.songs.find(s => s.picUrl) ?? p.songs[0]
               return <button key={p.id} className="playlist-tile" onClick={() => visit(p.id)}>
                 <span className={'tile-cover tone-' + (i % 4)}>
-                  {cover ? <img alt="" src={cover} loading="lazy" /> : <ListMusic size={25} />}
+                  <Artwork src={p.cover} song={first} fallback={<ListMusic size={25} />} />
                 </span>
                 <span><strong>{p.name}</strong><small>{p.songs.length} 首</small></span>
                 <ChevronRight size={16} />

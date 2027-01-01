@@ -51,7 +51,7 @@ globalThis.fetch=async(addr,opts)=>{
     evidence.lookup='requested'
     const endpoint=new URL('https://music.163.com/api/cloudsearch/pc')
     endpoint.search=new URLSearchParams({s:evidence.query,type:'1',limit:'3',offset:'0'})
-    const response=await actualFetch(endpoint,{signal:opts?.signal,redirect:'error',headers:{'Accept':'application/json','User-Agent':'LISN/0.1.10 metadata-check (github.com/CidneyAurum/lisn)'}})
+    const response=await actualFetch(endpoint,{signal:opts?.signal,redirect:'error',headers:{'Accept':'application/json','User-Agent':'LISN/0.1.11 metadata-check (github.com/CidneyAurum/lisn)'}})
     evidence.lookup=response.status
     if(!response.headers.get('content-type')?.includes('json'))return deny()
     return response
@@ -108,11 +108,11 @@ async function inspect(w){
   evidence.retiredVisible=false
   await capture('plugins-before')
   await run('document.querySelector(".subscription-panel button").click();true')
-  await until('!document.querySelector(".subscription-panel button").innerText.includes("校验") && (document.querySelector(".subscription-panel button").innerText.includes("加载") || !document.querySelector(".subscription-panel button").disabled)',125000)
+  await until('!document.querySelector(".subscription-panel button") || !document.querySelector(".subscription-panel button").disabled',125000)
   await wait(750)
   evidence.loaded=await run('S().sources.mfEntries.filter(e=>e.id.startsWith("sub-")).map(e=>({id:e.id,version:e.version,loaded:e.loaded}))')
   await capture('plugins-loaded')
-  assert.equal(evidence.loaded.filter(x=>x.loaded).length,5)
+  assert.equal(evidence.loaded.filter(x=>x.loaded).length,cfg.plugins.length)
   assert.ok(evidence.loaded.every(x=>cfg.plugins.find(c=>c.id===x.id && c.version===x.version)))
   await run('void S().doSearch("左右声道测试");true')
   await until('S().searched && !S().searching',23000)
@@ -121,18 +121,18 @@ async function inspect(w){
   await run('void S().refreshSources();true')
   await wait(300)
   assert.equal(await run('S().sources.providers.some(p=>p.health.lastPlaybackOk>0)'),false)
-  await run('void window.glass.setMfEnabled("sub-kw",false);true')
+  await run('void window.glass.setMfEnabled("sub-tx",false);true')
   await wait(500)
-  const off=await run('window.glass.sources().then(s=>s.mfEntries.find(e=>e.id==="sub-kw").enabled)')
+  const off=await run('window.glass.sources().then(s=>s.mfEntries.find(e=>e.id==="sub-tx").enabled)')
   assert.equal(off,false)
   const calls=evidence.downloads.length
-  await run('window.glass.setMfEnabled("sub-kw",true).then(()=>true)')
+  await run('window.glass.setMfEnabled("sub-tx",true).then(()=>true)')
   assert.equal(evidence.downloads.length,calls)
   evidence.cached=true
   simulate=true
   await run('document.querySelector(".lx-bundle button").click();true')
   await wait(420)
-  await until('!document.querySelector(".lx-bundle button").innerText.includes("校验")',150000)
+  await until('!document.querySelector(".lx-bundle button") || !document.querySelector(".lx-bundle button").disabled',150000)
   await wait(700)
   evidence.lx=await run('S().sources.lxEntries.filter(e=>e.id.startsWith("pack-")).map(e=>({id:e.id,loaded:e.loaded}))')
   evidence.optional=[]
@@ -142,21 +142,29 @@ async function inspect(w){
     evidence.optional.push({id:plugin.id,loaded})
   }
   await run('S().refreshSources().then(()=>true)')
+  await wait(1800)
   await capture('extensions-loaded')
   evidence.localTests=[]
-  for(const p of evidence.lx.filter(p=>p.loaded)){
+  const fixtures = [
+    {providerId:'legacy',platform:'kw',songId:'99990001234'},
+    {providerId:'mf:sub-wy',platform:'wy',songId:'netease_99990001234',extra:{mfItem:{id:'netease_99990001234',_src:{netease:{id:'99990001234'}}}}},
+    {providerId:'mf:sub-tx',platform:'tx',songId:'qq_000qAtEst1234U',extra:{mfItem:{id:'qq_000qAtEst1234U',_src:{qq:{mid:'000qAtEst1234U'}}}}}
+  ]
+  assert.equal(await run('S().sources.providers.filter(p=>p.caps.metadataOnly).length'),2)
+  assert.equal(await run('S().sources.providers.some(p=>p.caps.platforms.includes("mg"))'),false)
+  for(const p of evidence.lx.filter(p=>p.loaded)) for (const origin of fixtures) {
     const id='lx:'+p.id
     const start=Date.now()
-    await run('S().setPinnedSource("'+id+'")')
-    const item={key:'qa:'+p.id,name:'LISN-QA',artist:'LISN',album:'test',durationMs:40000,origins:[{providerId:'qa',platform:'kw',songId:'99990001234'}]}
+    await run('S().setPinnedSource(null)')
+    const item={key:'qa:'+p.id+':'+origin.platform,name:'LISN-QA',artist:'LISN',album:'test',durationMs:40000,origins:[origin]}
     await run('void S().play('+JSON.stringify(item)+');true')
     await until('S().stage==="failed" || (S().playing && S().resolveInfo?.providerId==="'+id+'" && __audio.currentTime>1.1)',18000)
     const state=await run('({stage:S().stage,source:S().resolveInfo?.providerId,code:S().playbackError,decoded:__audio.webkitAudioDecodedByteCount,length:__audio.duration,at:__audio.currentTime})')
     const passed=state.stage==='playing' && state.source===id && state.decoded>0 && state.at>1 && state.length>39 && state.length<41
-    evidence.localTests.push({id,passed,ms:Date.now()-start,...state})
+    evidence.localTests.push({id,platform:origin.platform,passed,ms:Date.now()-start,...state})
     await run('S().pause()')
   }
   assert.equal(evidence.lx.filter(e=>e.loaded).length,lx.length)
   assert.equal(evidence.optional.filter(e=>e.loaded).length,cfg.plugins.filter(p=>p.id.startsWith('extra-')).length)
-  assert.equal(evidence.localTests.filter(e=>e.passed).length,lx.length)
+  assert.equal(evidence.localTests.filter(e=>e.passed).length,lx.length*fixtures.length)
 }

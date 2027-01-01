@@ -47,6 +47,7 @@ export interface SourceCaps {
   platforms: Platform[]       // 可解析 URL 的平台
   qualityByPlatform?: Record<string, string[]>
   canMatchLegacy?: boolean
+  metadataOnly?: boolean
   qualities: string[]         // '128k' | '320k' | 'flac' | ...
   supportsSearch: boolean
 }
@@ -64,8 +65,8 @@ export interface SourceProvider {
 
   search?(keyword: string, page: number): Promise<Song[]>
   resolveUrl(origin: SongOrigin, quality: string, song?: Song): Promise<string>
-  getPic?(origin: SongOrigin): Promise<string | undefined>
-  getLyric?(origin: SongOrigin): Promise<string | undefined>
+  getPic?(origin: SongOrigin, song?: Song): Promise<string | undefined>
+  getLyric?(origin: SongOrigin, song?: Song): Promise<string | undefined>
   /** 音源中心"测试"按钮：对给定平台+id 试解析 128k */
   test?(): Promise<{ ok: boolean; detail: string }>
   dispose?(): void

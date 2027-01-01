@@ -1,3 +1,5 @@
+import { officialTrack } from '../../shared/official'
+import { OfficialButton } from './OfficialAccounts'
 import { AlertCircle, AudioLines, Loader2, RefreshCw, Radio, X } from 'lucide-react'
 import { useStore } from '../stores/store'
 import { failureLabel } from '../../shared/playback'
@@ -27,6 +29,7 @@ export function PlaybackFeedback({ full = false }: { full?: boolean }) {
         {blocked && <button className="mini-btn primary" onClick={() => void automatic()}>切回自动</button>}
         <button className="mini-btn" onClick={() => useStore.getState().retryPlayback()}><RefreshCw size={13} />重试</button>
         <button className="mini-btn" onClick={revealSources}><Radio size={14} />{local ? '查看本地音乐' : '更换音源'}</button>
+        {!full && officialTrack(current) && <OfficialButton target={officialTrack(current)!} compact />}
         {!full && <button className="icon-btn" title="收起提示" onClick={() => useStore.getState().pause()}><X size={16} /></button>}
       </div>
     </div>

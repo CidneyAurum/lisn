@@ -23,6 +23,12 @@ const overlayControls = {
 }
 
 const api = {
+  openOfficial: (target: unknown) => ipcRenderer.invoke('official:open', target),
+  onOfficialAudio: (cb: () => void) => {
+    const listener = () => cb()
+    ipcRenderer.on('official:playing', listener)
+    return () => ipcRenderer.removeListener('official:playing', listener)
+  },
   devFixture: process.argv.includes('--lisn-devtools-fixture'),
   search: (keyword: string, page?: number) => ipcRenderer.invoke('search:aggregate', keyword, page),
   resolve: (song: unknown, quality: string, pinnedProviderId?: string | null, options?: unknown) =>

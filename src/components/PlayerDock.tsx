@@ -1,3 +1,4 @@
+import { Artwork } from './Artwork'
 import { useEffect, useState } from 'react'
 import { Play, Pause, SkipBack, SkipForward, Download, Loader2, Pin, PinOff, ListMusic, Volume2, Repeat, Repeat1, Shuffle, AudioLines, MoonStar, Maximize2, Captions, Plus } from 'lucide-react'
 import { useStore, getAudio } from '../stores/store'
@@ -81,7 +82,7 @@ export function PlayerDock(): JSX.Element | null {
     showToast('已加入下载队列（' + current.name + ' · ' + quality.toUpperCase() + '）')
   }
 
-  const resolvableProviders = (sources?.providers ?? []).filter(p => p.health.status !== 'disabled')
+  const resolvableProviders = (sources?.providers ?? []).filter(p => !p.caps.metadataOnly && p.health.status !== 'disabled')
   const qLabel = QUALITIES.find(q => q.id === quality)?.label ?? quality
 
   return (
@@ -99,7 +100,12 @@ export function PlayerDock(): JSX.Element | null {
         style={{ cursor: 'pointer' }}
       >
         <div className={'dock-cover' + (playing ? ' breathing' : '')}>
-          {current?.picUrl ? <img src={current.picUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : <Play size={18} />}
+          <Artwork song={current} eager onReady={url => {
+            const live = useStore.getState().current
+            if (current && live === current && current.picUrl !== url) {
+              useStore.setState({ current: { ...current, picUrl: url } })
+            }
+          }} />
         </div>
         <div className="dock-meta">
           <div className="dock-name" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>

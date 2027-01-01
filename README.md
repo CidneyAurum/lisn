@@ -2,17 +2,21 @@
 
 > 聆 LISN · 本地音乐与可选在线音源播放器（Windows 桌面端）
 
-支持本地音乐库、GD、LX 自定义脚本、MusicFree 插件与通用 HTTP 模板。可聚合搜索、浏览歌词和封面、保存歌单及下载已获授权的内容。第三方账号与服务由用户自行选择。
+支持本地音乐库、LX 自定义脚本、MusicFree 检索插件与通用 HTTP 模板。可聚合搜索、浏览歌词和封面、保存歌单及下载已获授权的内容。第三方账号与服务由用户自行选择。
 
 ![icon](build/icon.png)
 
 > 主题:初音未来(vocaloid)配色与背景插画 · 背景画作为「千年」曲绘(asahi_kuroi),经夜色化与透明化处理,依 [piapro character license](https://piapro.jp/copyright/chara_license) 用于非商用,来源:[yande.re](https://yande.re/post/show/392630)
 
-## v0.1.10
+## v0.1.11
 
-[下载 Windows 便携版、安装版或 ZIP](https://github.com/CidneyAurum/lisn/releases/tag/v0.1.10) · [核对 SHA-256](https://github.com/CidneyAurum/lisn/releases/download/v0.1.10/SHA256SUMS.txt)
+[下载 Windows 便携版、安装版或 ZIP](https://github.com/CidneyAurum/lisn/releases/tag/v0.1.11) · [核对 SHA-256](https://github.com/CidneyAurum/lisn/releases/download/v0.1.11/SHA256SUMS.txt)
 
-“音源中心”默认只显示已加载的来源。点击“启用五平台”接入网易云、QQ 音乐、酷我、酷狗和咪咕的社区插件。另有 9 个 LX 扩展和 9 个可按需启用的 MusicFree 插件。新插件在启用时下载并核对摘要。注册成功只说明接口兼容，完整曲目能否播放取决于来源、地区与授权。
+首次使用请进入**音源中心**，按需启用星澜播放和网易云、QQ 检索插件。第三方脚本仅在启用时下载，固定版本并校验 SHA-256。
+
+- 搜索结果中的网易云、QQ 标签可在独立窗口打开官方歌曲页。也可在音源中心登录对应官网，实际播放权限由官网决定。第三方脚本无法读取官网登录凭据。
+- 播放条、全屏和歌单支持同曲封面回退。点击播放器上的字幕按钮显示桌面歌词，重启保留开关，暂停保留当前行。
+- 精简内置清单，移除咪咕和未验证的播放候选。旧歌单保留，失效锁定恢复自动选择。
 
 - 详见[音源清单与验证范围](SOURCES.md)。锁定到已移除来源的用户会恢复为自动选择。
 - 修复账号提示音被误记为成功播放的问题，保留真实短曲。首包迟到时可提前准备其他来源的地址。

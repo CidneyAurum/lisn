@@ -20,9 +20,10 @@ interface PushedLyrics {
   lines: { timeMs: number; text: string }[]
   title: string
   artist: string
+  loading?: boolean
 }
 
-interface OverlayCfg { color: string; stroke: string; fontSize: number; glow: boolean }
+interface OverlayCfg { color: string; stroke: string; fontSize: number; glow: boolean; position?: 'top' | 'center' | 'bottom' }
 
 declare global {
   interface Window {
@@ -49,7 +50,7 @@ const INST_PATTERNS = [
   /instrumental/i, /纯音乐/, /伴奏/, /off\s*vocal/i, /offvocal/i, /カラオケ/i, /karaoke/i,
 ]
 const isFilteredLine = (t: string) => CREDIT_PATTERNS.some(re => re.test(t)) || INST_PATTERNS.some(re => re.test(t)) ||
-  (t.length < 40 && /^[^\s:：]{1,6}[：:]/.test(t))
+  !t.trim()
 // LRC 头部元数据行(「歌名 - 歌手 (Romanization)」):含歌手名且带连字符的短行
 const isMetaLine = (t: string, artist: string) =>
   artist.length >= 2 && t.length < 60 && /[-–—]/.test(t) && t.includes(artist)
@@ -101,14 +102,24 @@ export function OverlayApp(): JSX.Element {
   useEffect(() => {
     const bridge = window.overlayBridge
     if (!bridge) return
-    bridge.onLyrics(data => { lyricsRef.current = data; wakeRef.current() })
-    bridge.onPos(sec => {
+    const offLyrics = bridge.onLyrics(data => {
+      lyricsRef.current = data
+      wakeRef.current()
+    })
+    const offPos = bridge.onPos(sec => {
+      if (!Number.isFinite(sec)) return
       if (posRef.current !== sec) { posRef.current = sec; posChangedAtRef.current = performance.now() }
       wakeRef.current()
     })
-    bridge.onConfig?.(cfg => { cfgRef.current = { ...cfgRef.current, ...cfg }; wakeRef.current() })
+    const offConfig = bridge.onConfig?.(cfg => {
+      const next = { ...cfgRef.current, ...cfg }
+      next.fontSize = Number.isFinite(next.fontSize) ? Math.max(20, Math.min(80, next.fontSize)) : 42
+      cfgRef.current = next
+      wakeRef.current()
+    })
     window.overlayControls?.ready()
     setReady(true)
+    return () => { offLyrics(); offPos(); offConfig?.() }
   }, [])
 
   useEffect(() => {
@@ -135,6 +146,9 @@ export function OverlayApp(): JSX.Element {
 
     // ---- 演出状态机(对齐 effect.py) ----
     let shownIdx = -1
+    let signature = ''
+    let waitingKey = ''
+    let lastTrack = ''
     let chars: string[] = []
     let charShown = 0
     let anchor = { x: 0, y: 0, angle: 0 }
@@ -195,14 +209,53 @@ export function OverlayApp(): JSX.Element {
         if (lines[i].timeMs <= posMs && !isFilteredLine(lines[i].text) && !isMetaLine(lines[i].text, artist)) cur = i
       }
 
-      // ---- 闲置判定:无当前行且无淡出行;或暂停定格且无淡出行 ----
-      if ((cur < 0 && fading.length === 0) || (paused && fading.length === 0)) {
-        if (fading.length === 0 && (cur < 0 || shownIdx >= 0)) {
+      // 前奏或无同步歌词时仍显示曲目信息。暂停只冻结画面，不能擦掉最后一行。
+      const mode = cur < 0 ? 'waiting' : 'line'
+      if (canvas.dataset.mode !== mode) canvas.dataset.mode = mode
+      if (canvas.dataset.index !== String(cur)) canvas.dataset.index = String(cur)
+      const track = lyricsRef.current
+      const name = [track?.title, artist].filter(Boolean).join(' · ')
+      const style = [cfg.fontSize, cfg.position, cfg.color, cfg.stroke, cfg.glow, W, H].join('|')
+      if (cur < 0) {
+        const label = name || '桌面歌词已开启'
+        const id = JSON.stringify([style, label, lines.length > 0, track?.loading])
+        if (waitingKey !== id) {
+          waitingKey = id
           ctx.clearRect(0, 0, W, H)
-          if (cur < 0) shownIdx = -1
+          ctx.save()
+          const size = Math.min(38, Math.max(18, cfg.fontSize * .68))
+          const y = H * (cfg.position === 'bottom' ? .78 : cfg.position === 'center' ? .45 : .12)
+          ctx.font = fontOf(size)
+          ctx.textAlign = 'center'
+          ctx.textBaseline = 'middle'
+          ctx.lineWidth = Math.max(2, size / 9)
+          ctx.lineJoin = 'round'
+          ctx.strokeStyle = 'rgba(0, 8, 16, .84)'
+          ctx.fillStyle = cfg.color
+          ctx.strokeText(label, W / 2, y, W * .88)
+          ctx.fillText(label, W / 2, y, W * .88)
+          if (name && !lines.length) {
+            ctx.font = fontOf(Math.min(18, size * .68))
+            const hint = track?.loading ? '正在匹配同步歌词…' : '暂无同步歌词'
+            ctx.strokeText(hint, W / 2, y + size + 6)
+            ctx.fillText(hint, W / 2, y + size + 6)
+          }
+          ctx.restore()
         }
+        shownIdx = -1
+        signature = ''
+        lastTrack = name
+        fading.length = 0
         return false
       }
+      waitingKey = ''
+      const identity = JSON.stringify([style, name, cur, lines[cur].text, lines[cur].timeMs])
+      if (signature !== identity && (cur === shownIdx || lastTrack !== name)) {
+        shownIdx = -1
+        fading.length = 0
+      }
+      lastTrack = name
+      signature = identity
 
       // ---- 切句 ----
       if (cur !== shownIdx) {
@@ -223,7 +276,7 @@ export function OverlayApp(): JSX.Element {
             m.font = fontOf(fontPx)
             totalW = chars.reduce((a, ch) => a + m.measureText(ch).width + 4, 0)
           }
-          const zone = (cfg as any).position ?? 'top'
+          const zone = cfg.position ?? 'top'
           const yMin = zone === 'top' ? 0.06 : zone === 'center' ? 0.14 : 0.34
           const yMax = zone === 'top' ? 0.40 : zone === 'center' ? 0.56 : 0.74
           anchor.x = W * 0.04 + Math.random() * Math.max(1, W * 0.92 - totalW)
@@ -244,7 +297,7 @@ export function OverlayApp(): JSX.Element {
       }
 
       // ---- 抖动(143ms 节拍) ----
-      if (now - shakeTimer > 143) {
+      if (!paused && now - shakeTimer > 143) {
         shakeTimer = now
         for (const sh of shakes) {
           sh.tx = Math.random() * 4 - 2
@@ -266,7 +319,7 @@ export function OverlayApp(): JSX.Element {
       }
 
       // ---- 绘制(30fps 上限) ----
-      if (now - lastDrawn >= 33) {
+      if (paused || now - lastDrawn >= 33) {
         lastDrawn = now
         ctx.clearRect(0, 0, W, H)
         for (const f of fading) {
@@ -297,7 +350,7 @@ export function OverlayApp(): JSX.Element {
           }
         }
       }
-      return true
+      return !paused || fading.length > 0
     }
 
     // ---- 循环驱动:闲置自动停机,数据变化唤醒 ----
@@ -314,7 +367,7 @@ export function OverlayApp(): JSX.Element {
       }
     }
     wakeRef.current()
-    return () => { stopped = true; rafActive = false; ro.disconnect() }
+    return () => { stopped = true; rafActive = false; wakeRef.current = () => {}; ro.disconnect() }
   }, [ready])
 
   return (

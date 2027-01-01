@@ -369,3 +369,86 @@ test('备用地址准备不触发第二轮搜索，也不重复尝试已排除�
   await assert.rejects(registry(gd).resolveUrl(song(),'flac',{standby:true,excludeProviders:['gd']}))
   assert.equal(calls,0)
 })
+
+import { officialTrack, officialUrl, allowedOfficialPage } from '../shared/official'
+import { trackId, matchSong } from '../electron/main/sources/musicfree/subscription'
+import { artworkUrls } from '../src/utils/artwork'
+import { invalidPlaybackPin } from '../shared/sourcePolicy'
+import { noticeResponse } from '../shared/mediaValidation'
+
+test('网易云插件的私有键不能代替平台 ID，老队列也能还原', () => {
+  const item = {id:'netease_12345',_src:{netease:{id:'12345'}}}
+  const origin = {platform:'wy',providerId:'mf:sub-wy',songId:item.id,extra:{mfItem:item}}
+  const track = {...song(),origins:[origin]}
+  assert.equal(trackId(item, 'wy'),'12345')
+  assert.equal(trackId({id:item.id}, 'wy'),'12345')
+  assert.equal(buildMusicInfo(origin,track).songmid,'12345')
+  assert.equal(buildMusicInfo(origin,track).songId,'12345')
+  assert.equal(officialUrl(officialTrack(track)!), 'https://music.163.com/#/song?id=12345')
+  assert.equal(officialTrack({...track,key:'local:testing'}),undefined)
+})
+test('QQ 跨插件时保留歌曲 MID 和媒体 MID 两种不同的编号', () => {
+  const native = {id:'qq_0123ABCxyz',_src:{qq:{mid:'0123ABCxyz',mediaMid:'MIDDLE01'}}}
+  const origin = {platform:'tx',providerId:'mf:sub-tx',songId:native.id,extra:{mfItem:native}}
+  const track = {...song(),origins:[origin]}
+  assert.equal(trackId(native,'tx'),'0123ABCxyz')
+  assert.equal(buildMusicInfo(origin,track).strMediaMid,'MIDDLE01')
+  assert.equal(officialUrl(officialTrack(track)!), 'https://y.qq.com/n/ryqq/songDetail/0123ABCxyz')
+  assert.equal(officialTrack(track,'wy'),undefined)
+})
+test('官方窗口只接收站点与平台编号，拒绝外链、伪造域名和跨站跳转', () => {
+  assert.equal(allowedOfficialPage('wy',officialUrl({site:'wy'})),true)
+  assert.equal(allowedOfficialPage('tx',officialUrl({site:'tx'})),true)
+  for(const link of ['javascript:void(0)','file:///x','http://music.163.com/','https://music.163.com.bad.invalid',
+     'https://music.163.com:8443/','https://foo@music.163.com/','https://y.qq.com/']){
+    assert.equal(allowedOfficialPage('wy',link),false)
+  }
+  for(const id of ['1&other=1','https://example.invalid/','../../..','netease_1','0',''])assert.throws(()=>officialUrl({site:'wy',id}))
+  assert.throws(()=>officialUrl({site:'mg' as any,id:'55'}))
+})
+test('封面候选保留同曲其他平台的图片，去重并拒绝本地路径和 URL 凭证', () => {
+  const origin=song().origins[0]
+  const list=['https://assets.invalid/1.jpg','//assets.invalid/2.jpg','https://assets.invalid/1.jpg','file:///x','javascript:void(0)','https://a:b@example.invalid/x']
+  const s = {...song(),picUrl:list[0],origins:list.map(artwork=>({...origin,extra:{mfItem:{artwork}}}))}
+  assert.deepEqual(artworkUrls(s),['https://assets.invalid/1.jpg','https://assets.invalid/2.jpg'])
+  assert.deepEqual(artworkUrls({...s,origins:[{...origin,platform:'mg'}]}),[])
+})
+test('只有检索能力的项不参加自动解析，旧的强制锁定可迁移', () => {
+  const lookup=provider('mf:sub-wy',{caps:{platforms:['kw'],qualities:['128k'],metadataOnly:true,supportsSearch:true}})
+  const primary=provider('lx:pack-xinglan')
+  assert.deepEqual(plan([lookup,primary],song(),['128k'],{}).map(row=>row[0].p.id),['lx:pack-xinglan'])
+  assert.equal(plan([lookup],song(),['128k'],{pinnedProviderId:lookup.id}).length,0)
+  for(const id of ['lx:pack-feichangdao','lx:changqing','lx:juhe','mf:sub-wy','mf:sub-tx','gd'])assert(invalidPlaybackPin(id))
+  for(const id of ['lx:pack-xinglan','lx:custom-my-source','http:my-library'])assert(!invalidPlaybackPin(id))
+})
+test('即便脚本声明了已排除平台，旧歌单仍保留，同曲仅走其他平台', async () => {
+  const origin={providerId:'legacy',platform:'mg',songId:'qa'}
+  const p=provider('lx:pack-xinglan',{caps:{platforms:['kw','mg'],qualities:['128k'],supportsSearch:true}})
+  const t=song()
+  t.origins.unshift(origin)
+  assert.deepEqual(plan([p],t,['128k'],{})[0].map(a=>a.route.platform),['kw'])
+  assert.equal(t.origins.length,2)
+  assert.equal(plan([p],{...t,origins:[origin]},['128k'],{}).length,0)
+})
+test('无时长歌曲也拦截已定位的非常刀提示响应，保留有标注的六秒真短曲', () => {
+  const p={providerId:'lx:pack-feichangdao'}
+  assert.equal(noticeResponse(p,'audio/mpeg',101273,'/fixture'),true)
+  assert.equal(noticeResponse({...p,expectedMs:6000},'audio/mpeg',101273,'/fixture'),false)
+  assert.equal(noticeResponse({providerId:'other'},'audio/mpeg',101273,'/fixture'),false)
+})
+test('旧曲无时长时只接受同专辑唯一匹配，不接受同名异人或歧义', () => {
+  const t={...song('QA','legacy',''),artist:'LISN',album:'QA record'}
+  const v={id:'12',title:t.name,artist:t.artist,album:t.album}
+  assert.equal(matchSong([v],t.origins[0],t),v)
+  assert.equal(matchSong([v,{...v,id:'34'}],t.origins[0],t),undefined)
+  assert.equal(matchSong([{...v,album:'Other'}],t.origins[0],t),undefined)
+  assert.equal(matchSong([{...v,artist:'Other'}],t.origins[0],t),undefined)
+})
+test('旧平台的同步歌词获取慢时由另一份匹配记录接替，普通英文 live 不视为现场版', async () => {
+  const lines='[00:01]test live state\n[00:05]test line'
+  const a=provider('first',{getLyric:()=>new Promise(()=>{})})
+  const b=provider('other',{getLyric:async()=>lines})
+  const t=Date.now()
+  assert.equal(await registry(a,b).getLyric(song()),lines)
+  assert(Date.now()-t < 2500)
+})

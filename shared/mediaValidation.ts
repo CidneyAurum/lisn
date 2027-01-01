@@ -12,7 +12,7 @@ export function noticeResponse(info: MediaIdentity, mime: string, total: number 
   if (info.expectedMs && info.expectedMs > 0 && info.expectedMs <= 15_000) return false
   // 两次实测：qdy 的 kw 请求均返回同一规格的 MPEG 提示文件。必须组合多个信号。
   return total === 101_273 && /^(?:audio\/(?:mpeg|mp3)|application\/octet-stream)$/i.test(mime) &&
-    (info.providerId === 'lx:qdy' || (info.expectedMs ?? 0) >= 30_000)
+    (info.providerId === 'lx:qdy' || info.providerId === 'lx:pack-feichangdao' || (info.expectedMs ?? 0) >= 30_000)
 }
 
 export function implausibleDuration(expectedMs: number | undefined, actualMs: number): boolean {

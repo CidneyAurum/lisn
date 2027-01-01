@@ -129,7 +129,7 @@ app.whenReady().then(async () => {
   })
   await new Promise(ok => server.listen(0, '127.0.0.1', ok))
   origin = 'http://127.0.0.1:' + server.address().port
-  const fixtures = [['unreadable','kw'],['clean','kw'],['interrupted','kg'],['recovered','kg'],['cut','mg'],
+  const fixtures = [['unreadable','kw'],['clean','kw'],['interrupted','kg'],['recovered','kg'],['cut','qa-cut'],
     ['lx:qdy','qa-account'], ['replacement','qa-account'], ['wrong','qa-mismatch'], ['second','qa-mismatch'],
     ['warning','qa-no-backup'], ['short','qa-short'], ['held','qa-late'], ['backup-late','qa-late'],
     ['lagging','qa-slow'],['available','qa-slow']]
@@ -284,7 +284,7 @@ async function verify(win) {
   assert.match(fs.readFileSync(path.join(base,'lisn.log'),'utf8'),/standby-ready/)
   stats.standby = {requests:stats.laggingRequests,played:'available',ms:stats.opens.at(-1).ms}
   assert.ok(stats.standby.ms < 12000)
-  await measure('中途断开 TCP', 'S().play(makeQaSong("disconnect","mg"))', 185)
+  await measure('中途断开 TCP', 'S().play(makeQaSong("disconnect","qa-cut"))', 185)
   await until('A.currentTime > 2.5 && S().playing')
   assert.ok(stats.interrupted && stats.resumedRanges.includes(16000), '断流续传未使用原始字节位置')
   assert.equal((await state()).source, 'cut')

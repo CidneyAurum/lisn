@@ -1,3 +1,6 @@
+import { officialTrack } from '../../shared/official'
+import { OfficialButton } from '../components/OfficialAccounts'
+import { Artwork } from '../components/Artwork'
 import { useEffect, useRef, useState } from 'react'
 import { Play, Plus, Loader2, ChevronLeft, Download, Trash2, X, Pencil, FileDown, FileUp, ClipboardCopy } from 'lucide-react'
 import { useStore } from '../stores/store'
@@ -109,17 +112,9 @@ export function PlaylistView(): JSX.Element {
             boxShadow: '0 14px 40px rgba(57,197,187,.4), inset 0 1px 0 rgba(255,255,255,.2)',
             flexShrink: 0, overflow: 'hidden'
           }}>
-            {pl.cover ? (
-              <img src={pl.cover} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-            ) : (pl.songs.filter(s => s.picUrl).length >= 4) ? (
-              <div style={{ width: '100%', height: '100%', display: 'grid', gridTemplateColumns: '1fr 1fr', gridTemplateRows: '1fr 1fr' }}>
-                {pl.songs.filter(s => s.picUrl).slice(0, 4).map((s, i) => (
-                  <img key={i} src={s.picUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                ))}
-              </div>
-            ) : pl.songs[0]?.picUrl
-              ? <img src={pl.songs[0].picUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-              : <Play size={44} color="rgba(255,255,255,.92)" fill="rgba(255,255,255,.92)" />}
+            {!pl.cover && pl.songs.filter(s => s.picUrl).length >= 4
+              ? <div className="dlg-mosaic">{pl.songs.filter(s => s.picUrl).slice(0, 4).map((s, i) => <Artwork key={i} song={s} />)}</div>
+              : <Artwork src={pl.cover} song={pl.songs.find(s => s.picUrl) ?? pl.songs[0]} eager fallback={<Play size={44} />} />}
           </div>
           <div style={{ minWidth: 0, paddingBottom: 4 }}>
             <div style={{ fontSize: 26, fontWeight: 800, letterSpacing: '.3px' }}>{pl.name}</div>
@@ -161,14 +156,14 @@ export function PlaylistView(): JSX.Element {
               <div key={song.key} className="song-row" onDoubleClick={() => void play(song, pl.songs)}>
                 <div className="song-idx">{String(i + 1).padStart(2, '0')}</div>
                 <div className="song-cover">
-                  {song.picUrl ? <img src={song.picUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : <Play size={14} />}
+                  <Artwork song={song} />
                 </div>
                 <div>
                   <div className="song-name">{song.name}</div>
                   <div className="song-artist" style={{ marginTop: 2 }}>{song.artist}</div>
                 </div>
                 <div className="song-album">{song.album || '—'}</div>
-                <div />
+                <div>{officialTrack(song) && <OfficialButton target={officialTrack(song)!} badge />}</div>
                 <div className="song-actions">
                   <button className="icon-btn accent" title="播放" onClick={() => void play(song, pl.songs)}>
                     <Play size={15} fill="currentColor" />

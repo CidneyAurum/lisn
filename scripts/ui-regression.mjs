@@ -140,6 +140,7 @@ function installFixtures() {
     enqueue: async song => ({ id: song.key, status: 'waiting' }),
     limbusVisible: async () => false,
     limbusToggle: async () => false,
+    onOfficialAudio: noOpSubscription, openOfficial: async () => {},
     overlayPushLyrics() {}, overlayPushPos() {}, overlaySetConfig() {}, diag() {}, cancelResolve() {}, playbackReport() {}, streamFailure: async () => undefined,
     minimize() {}, maximize() {}, close() {},
     onQueue: noOpSubscription, onTrayControl: noOpSubscription, onSourcesChanged: noOpSubscription,

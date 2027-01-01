@@ -16,16 +16,7 @@ const routes = {
   'sub-tx': ['https://u.y.qq.com/cgi-bin/musicu.fcg', null, {
     comm:{ct:'24', cv:'0'}, req:{module:'music.adaptor.SearchAdaptor', method:'do_search_v2',
       param:{query:term, search_type:0, page_num:1, num_per_page:count}}
-  }],
-  'sub-kg': ['https://songsearch.kugou.com/song_search_v2', { keyword:term, page:1, pagesize:count, userid:0, platform:'WebFilter' }],
-  'sub-kw': ['https://www.kuwo.cn/search/searchMusicBykeyWord', { all:term, pn:0, rn:count, ft:'music', encoding:'utf8', rformat:'json' }],
-  'sub-mg': ['https://pd.musicapp.migu.cn/MIGUM2.0/v1.0/content/search_all.do', {text:term, pageNo:1, pageSize:count, searchSwitch:'111111'}],
-  'extra-streetvoice': ['https://www.streetvoice.cn/api/v5/search/', {q:term, type:'song', limit:count, offset:0}],
-  'extra-1ting': ['https://so.1ting.com/song/json', {q:term,page:1,size:count}],
-  'extra-hwmusic': ['https://api-drcn.music.dbankcloud.cn/music-search-service/v10/service/fuzzysearch', null,
-    {contentType:'1',correct:'1',limit:String(count),queryWord:term,start:'0'}],
-  'extra-audius': ['https://api.audius.co/v1/tracks/search', {query:term, limit:count, offset:0, app_name:'LISN'}],
-  'extra-5sing': ['https://search.5sing.kugou.com/home/json', {keyword:term,sort:1,page:1,filter:0,type:0}]
+  }]
 }
 
 async function readBounded(response, maxBytes) {
@@ -61,7 +52,7 @@ async function loadScript(row) {
 
 async function inspect(row) {
   const [endpoint,query,payload] = routes[row.id]
-  const result = {id:row.id, http:null, json:false, rows:0, valid:0, identified:0, matched:0}
+  const result = {id:row.id, http:null, json:false, rows:0, valid:0, identified:0, matched:0, officialIds:0}
   const host = new MusicFreeHost({id:row.id,name:'metadata-check'})
   let tried = false
   globalThis.fetch = async (input,options={}) => {
@@ -100,6 +91,8 @@ async function inspect(row) {
       const origin = {platform:row.platform,songId:id}
       const song = {name,artist:i.artist,durationMs:Number(i.duration)*1000||null}
       if (matchSong(items,origin,song)) result.matched++
+      const link = require('../shared/official.ts').officialTrack({key:'metadata',origins:[{...origin,extra:{mfItem:i}}]})
+      if (link && link.id===id) result.officialIds++
     }
   } catch (e) {
     result.failure = ['script-unavailable','digest','too-large'].includes(e?.message) ? e.message :

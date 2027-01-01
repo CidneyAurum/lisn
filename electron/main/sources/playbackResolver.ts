@@ -43,7 +43,7 @@ export function plan(providers: SourceProvider[], song: Song, chain: string[], o
     return p.caps.canMatchLegacy && song.origins.some(o=>o.providerId===p.id && o.extra?.mfItem) ? -1 : 0
   }
   for (const p of [...providers].sort((a, b) => rank(a) - rank(b))) {
-    if (excludeProviders.has(p.id) || retired.has(p.id)) continue
+    if (p.caps.metadataOnly || excludeProviders.has(p.id) || retired.has(p.id)) continue
     if (p.health.status === 'disabled' || (options.pinnedProviderId && options.pinnedProviderId !== p.id)) continue
     const group: Attempt[] = []
     const seen = new Set<string>()
@@ -53,7 +53,7 @@ export function plan(providers: SourceProvider[], song: Song, chain: string[], o
       const origins = p.caps.canMatchLegacy ? [...song.origins].sort((a,b) =>
         Number(b.providerId === p.id) - Number(a.providerId === p.id)) : song.origins
       for (const origin of origins) {
-        if (!p.caps.platforms.includes(origin.platform as any)) continue
+        if (origin.platform === 'mg' || !p.caps.platforms.includes(origin.platform as any)) continue
         const supported = p.caps.qualityByPlatform?.[origin.platform]
         if (supported && !supported.includes(quality)) continue
         if (p.kind === 'musicfree-plugin' && !p.caps.canMatchLegacy && (p.id !== origin.providerId || !origin.extra?.mfItem)) continue

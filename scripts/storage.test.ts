@@ -175,7 +175,10 @@ test('两类脚本升级、停用、重新启用与回退使用真实宿主，�
   let code = ''
   t.mock.method(globalThis, 'fetch', async () => new Response(code, {status: 200}))
   for (const manager of [lx, mf]) {
-    const id = manager.entries[0].id
+    const id = 'local-fixture'
+    const entry = {id, name:'Local fixture', enabled:true, rawUrl:'https://example.invalid/fixture.js'}
+    if (manager === lx) lx.entries.push(entry)
+    else mf.entries.push({...entry,platform:'kw',jsdelivrUrl:'https://example.invalid/cache.js',file:'fixture.js',repo:'fixture/fixture',branch:'main'})
     const v = (version: number) => manager === lx
       ? "/* @version " + version + " */\nlx.on('request', async () => 'http://localhost/fixture');lx.send('inited',{sources:{kw:{qualitys:['128k']}}})"
       : "module.exports={platform:'test',version:'" + version + "', search:async()=>({data:[]}),getMediaSource:async()=>({url:'http://localhost/test'})}"
@@ -213,15 +216,14 @@ test('只解除已下架内置项的旧锁定，保留备份、旧文件和其�
   assert.equal(store.get().quality,'flac')
   const lx=new LxSourceManager(dir)
   await lx.init()
-  assert.equal(lx.entries.find(e=>e.id==='qdy')?.enabled,false)
+  assert.equal(lx.entries.some(e=>e.id==='qdy'),false)
   lx.setEnabled('lx',true)
   assert.equal(lx.entries.find(e=>e.id==='lx'),undefined)
   assert.equal(lx.snapshot().some(e=>['lx','ikun','sixyin'].includes(e.id)),false)
-  assert.ok(JSON.parse(fs.readFileSync(config,'utf8')).entries.some((e: {id:string})=>e.id==='lx'))
-  assert.deepEqual(lx.resolveOrder,['gd'])
+  assert.ok(!JSON.parse(fs.readFileSync(config,'utf8')).entries.some((e: {id:string})=>e.id==='lx'))
+  assert.deepEqual(lx.resolveOrder,[])
   assert.equal((await lx.reload('lx')).ok,false)
   assert.equal((await lx.addCustom('retired','https://raw.githubusercontent.com/pdone/lx-music-source/main/lx/latest.js')).ok,false)
-  assert.equal(await lx.refreshReviewedSnapshot(),false)
   const saved=JSON.parse(fs.readFileSync(config+'.original','utf8'))
   assert.equal(saved.entries[0].enabled,true)
   store.patch({mode:'manual',pinnedProviderId:'custom-1'})
@@ -233,14 +235,13 @@ test('扩展目录默认不执行第三方脚本，订阅与 LX 校验失败均�
   const lx=new LxSourceManager(dir), mf=new MusicFreeManager(dir)
   await lx.init()
   await mf.init()
-  assert.equal(mf.entries.filter(e=>e.id.startsWith('sub-')).length,5)
-  assert.equal(mf.entries.filter(e=>e.id.startsWith('extra-')).length,9)
-  assert.equal(lx.entries.filter(e=>e.id.startsWith('pack-')).length,9)
+  assert.deepEqual(mf.entries.map(e=>e.id).sort(),['sub-tx','sub-wy'])
+  assert.deepEqual(lx.entries.map(e=>e.id),['pack-xinglan'])
   assert.ok(!lx.snapshot().some(e=>e.id==='lx'||e.id==='ikun'||e.id==='sixyin'))
   assert.ok(!lx.snapshot().some(e=>e.id.startsWith('pack-') && e.enabled))
   assert.ok(!mf.snapshot().some(e=>e.id.startsWith('sub-') && e.enabled))
   t.mock.method(globalThis,'fetch', async()=>new Response('module.exports={platform:"fake",search:()=>[],getMediaSource:()=>null}'))
-  for(const [manager,id] of [[lx,'pack-fish'],[mf,'sub-kw']] as const) {
+  for(const [manager,id] of [[lx,'pack-xinglan'],[mf,'sub-tx']] as const) {
     manager.setEnabled(id,true)
     assert.equal((await manager.reload(id)).ok,false)
     assert.ok(!manager.hosts.has(id))

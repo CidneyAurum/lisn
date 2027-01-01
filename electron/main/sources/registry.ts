@@ -1,7 +1,6 @@
 import { interruptible, plan, resolveDeadline, runPlan, type ResolveOptions, type Resolution } from './playbackResolver'
 import type { PlaybackReport } from '../../../shared/playback'
-import { SourceProvider, Song, withTimeout } from './spi'
-import { GdProvider } from './gdapi'
+import { SourceProvider, Song, SongOrigin, withTimeout } from './spi'
 import { HttpGenericProvider, HttpSourceConfig } from './http-generic'
 import { LxSourceManager } from './lx-runner/manager'
 import { MusicFreeManager } from './musicfree/manager'
@@ -47,7 +46,10 @@ function normalizeKey(name: string, artist: string): string {
 
 function mergeSongs(target: Map<string, Song>, list: Song[]): number {
   let added = 0
-  for (const s of list) {
+  for (const raw of list) {
+    const origins = raw.origins.filter(o => o.platform !== 'mg')
+    if (!origins.length && raw.origins.length) continue
+    const s = origins.length === raw.origins.length ? raw : { ...raw, origins }
     if (!s?.name) continue
     const key = normalizeKey(s.name, s.artist)
     const found = target.get(key)
@@ -67,7 +69,6 @@ function mergeSongs(target: Map<string, Song>, list: Song[]): number {
 }
 
 export class SourceRegistry {
-  gd = new GdProvider()
   providers: SourceProvider[] = []
   mode: 'auto' | 'manual' = 'auto'
   private picCache = new RequestCache<string | undefined>()
@@ -88,9 +89,9 @@ export class SourceRegistry {
       if (p) list.push(p)
     }
     for (const t of httpTemplates) {
-      if (t.enabled !== false) list.push(new HttpGenericProvider(t))
+      const platforms = t.platforms.filter(p => p !== 'mg')
+      if (t.enabled !== false && platforms.length) list.push(new HttpGenericProvider({ ...t, platforms }))
     }
-    list.push(this.gd)
     const order = this.lx.resolveOrder ?? []
     list.sort((a, b) => {
       const ia = order.indexOf(a.id); const ib = order.indexOf(b.id)
@@ -174,16 +175,18 @@ export class SourceRegistry {
   }
 
   async getPic(song: Song): Promise<string | undefined> {
+    if (song.origins.length && song.origins.every(o => o.platform === 'mg')) return undefined
     if (song.picUrl) return song.picUrl
-    return this.picCache.get(song.key, () => this.loadPic(song))
+    return this.picCache.get(this.metadataKey(song), () => this.loadPic(song))
   }
 
   private async loadPic(song: Song): Promise<string | undefined> {
     for (const o of song.origins) {
+      if (o.platform === 'mg') continue
       for (const p of this.providers) {
         if (!p.getPic || !p.caps.platforms.includes(o.platform as any) || p.health.status === 'disabled') continue
         try {
-          const url = await withTimeout(p.getPic(o), 8000)
+          const url = await withTimeout(p.getPic(o, song), 4200)
           if (url) return url
         } catch { /* next */ }
       }
@@ -192,34 +195,51 @@ export class SourceRegistry {
   }
 
   async getLyric(song: Song): Promise<string | undefined> {
-    return this.lyricCache.get(song.key, () => this.loadLyric(song))
+    return this.lyricCache.get(this.metadataKey(song), () => this.loadLyric(song))
+  }
+
+  private metadataKey(song: Song): string {
+    return JSON.stringify([song.key, song.durationMs, song.album, song.origins.map(o => [o.providerId, o.platform, o.songId])])
   }
 
   private async loadLyric(song: Song): Promise<string | undefined> {
-    // 同一平台的所有 provider 依次尝试(lx 源多无歌词能力,须轮到 GD/HTTP 等)
-    for (const o of song.origins) {
-      for (const p of this.providers) {
-        if (!p.getLyric || !p.caps.platforms.includes(o.platform as any) || p.health.status === 'disabled') continue
-        try {
-          const lrc = await withTimeout(p.getLyric(o), 8000)
-          if (lrc && this.lyricMatchesSong(lrc, song) && lyricHasTimeline(lrc)) return lrc
-        } catch { /* next */ }
+    if (song.key.startsWith('local:')) return
+    const origins = song.origins.filter(o => o.platform !== 'mg')
+    const sources = this.providers.filter(p => p.getLyric && p.health.status !== 'disabled')
+    const tasks: { provider: SourceProvider; origin: SongOrigin; priority: number }[] = []
+    for (const p of sources) {
+      const compatible = origins.filter(o => p.caps.platforms.some(platform => platform === o.platform))
+      const own = compatible.find(o => o.providerId === p.id)
+      if (own) tasks.push({provider:p, origin:own, priority:0})
+      if (p.caps.metadataOnly) {
+        if (own) continue
+        // 跨平台不复用编号，只允许唯一且专辑或时长吻合的同名同歌手记录。
+        if (compatible[0]) tasks.push({provider:p, origin:compatible[0], priority:1})
+        else if (origins.length && (song.album || song.durationMs) && p.caps.platforms[0]) {
+          tasks.push({provider:p, origin:{providerId:'lookup',platform:p.caps.platforms[0],songId:''}, priority:2})
+        }
+      } else {
+        for (const o of compatible) if (o !== own) tasks.push({provider:p,origin:o,priority:1})
       }
     }
-    // 跨平台兜底:播放平台无歌词能力(tx 等)时,按「歌名+歌手」在 GD 搜同名曲取词
-    try {
-      const gd = this.providers.find(x => x.id === 'gd')
-      if (gd?.search && gd.getLyric) {
-        const hits = await withTimeout(gd.search(song.name.trim() + ' ' + song.artist.trim(), 1), 12000)
-        const hit = hits.find(h => h.name.includes(song.name.trim()))
-        const o = hit?.origins[0]
-        if (o) {
-          const lrc = await withTimeout(gd.getLyric(o), 8000)
-          if (lrc && this.lyricMatchesSong(lrc, song) && lyricHasTimeline(lrc)) return lrc
-        }
+    if (!tasks.length) return
+    tasks.sort((a,b)=>a.priority-b.priority)
+    const gate = new AbortController()
+    const timeout = setTimeout(() => gate.abort(), 10_000)
+    const worker = async (lag: number) => {
+      if (lag) await new Promise<void>(resolve => setTimeout(resolve, lag))
+      while (tasks.length && !gate.signal.aborted) {
+        const {provider, origin} = tasks.shift()!
+        try {
+          const text = await interruptible(gate.signal, () => withTimeout(provider.getLyric!(origin,song), 6500))
+          if (text && lyricHasTimeline(text) && this.lyricMatchesSong(text, song)) return text
+        } catch { /* 下一份匹配记录 */ }
       }
-    } catch { /* ignore */ }
-    return undefined
+      throw new Error('没有同步歌词')
+    }
+    try { return await Promise.any(tasks.length > 1 ? [worker(0),worker(280)] : [worker(0)]) }
+    catch { return undefined }
+    finally { clearTimeout(timeout); gate.abort() }
   }
 
   /** 歌词质量门:歌名非现场版但歌词头部标注 现场/Live → 视为错版,换源 */
@@ -227,7 +247,8 @@ export class SourceRegistry {
     const n = song.name
     if (/现场|演唱会|live/i.test(n)) return true
     const head = raw.split('\n').slice(0, 6).join('\n')
-    return !/现场|演唱会|\blive\b/i.test(head)
+    // 普通英文歌词里的 live 不是现场版标记。
+    return !/(?:现场版|演唱会|[\[(（【]\s*live(?:\s+version)?\s*[\])）】])/i.test(head)
   }
 
 }

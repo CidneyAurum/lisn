@@ -1,3 +1,6 @@
+import { officialTrack } from '../../shared/official'
+import { OfficialButton } from './OfficialAccounts'
+import { Artwork } from './Artwork'
 import { Play, Download, Music4, Plus, Check, X, ListMusic } from 'lucide-react'
 import { memo, useEffect, useRef, useState, type MutableRefObject } from 'react'
 import type { Song } from '../types'
@@ -59,13 +62,9 @@ export function AddToPlaylistDialog({ song, onClose }: { song: Song; onClose: ()
             return (
               <button key={p.id} className={'dlg-item' + (done ? ' done' : '')} onClick={() => void add(p.id, p.name)}>
                 <div className="dlg-item-cover">
-                  {p.cover
-                    ? <img src={p.cover} alt="" />
-                    : (p.songs.filter(s => s.picUrl).length >= 4)
-                      ? <div className="dlg-mosaic">{p.songs.filter(s => s.picUrl).slice(0, 4).map((s, k) => <img key={k} src={s.picUrl} alt="" />)}</div>
-                      : p.songs[0]?.picUrl
-                        ? <img src={p.songs[0].picUrl} alt="" />
-                        : <div className="dlg-item-ph"><ListMusic size={16} /></div>}
+                  {!p.cover && p.songs.filter(s => s.picUrl).length >= 4
+                    ? <div className="dlg-mosaic">{p.songs.filter(s => s.picUrl).slice(0, 4).map((s, k) => <Artwork key={k} song={s} />)}</div>
+                    : <Artwork src={p.cover} song={p.songs.find(s => s.picUrl) ?? p.songs[0]} fallback={<ListMusic size={16} />} />}
                 </div>
                 <div className="dlg-item-main">
                   <div className="dlg-item-name">{p.name}</div>
@@ -122,7 +121,7 @@ const SongRow = memo(function SongRow({ song, index, queueRef, quality, onAdd }:
               )}
             </div>
             <div className="song-cover">
-              {song.picUrl ? <img src={song.picUrl} alt="" loading="lazy" decoding="async" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : <Music4 size={16} />}
+              <Artwork song={song} fallback={<Music4 size={16} />} />
             </div>
             <div>
               <div className="song-name">{song.name}</div>
@@ -131,8 +130,10 @@ const SongRow = memo(function SongRow({ song, index, queueRef, quality, onAdd }:
             <div className="song-album">{song.album || '—'}</div>
             <div className="row" style={{ gap: 5, flexWrap: 'wrap' }}>
               {song.key.startsWith('local:') ? <span className="src-badge">本地</span> :
-                [...new Set(song.origins.map(o => o.platform))].slice(0, 2).map(platform =>
-                  <SourceBadge key={platform} platform={platform} />
+                [...new Set(song.origins.filter(o => o.platform !== "mg").map(o => o.platform))].slice(0, 2).map(platform =>
+                  officialTrack(song, platform)
+                    ? <OfficialButton key={platform} target={officialTrack(song, platform)!} badge />
+                    : <SourceBadge key={platform} platform={platform} />
                 )}
             </div>
             <div className="song-actions">

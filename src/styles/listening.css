@@ -290,3 +290,29 @@ button:disabled { cursor: default; opacity: .46; }
 .source-page .selection-mode p { line-height: 1.55; }
 .source-more { display:flex; gap:15px; align-items:center; justify-content:space-between; padding:13px 5px 0; color:var(--text-3); font-size:13px; }
 .source-more .mini-btn { flex-shrink:0; }
+
+.lisn-art {
+  display: grid; position: relative; width: 100%; height: 100%; min-width: 0; min-height: 0;
+  place-items: center; overflow: hidden; border-radius: inherit;
+}
+.lisn-art > img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; }
+.lisn-record { position: absolute; inset: 0; display: grid; place-items: center; color: #98f4e6;
+  background: radial-gradient(circle at 78% 6%, #285b60, transparent 75%), linear-gradient(145deg,#183638,#14242e); }
+.dlg-mosaic > .lisn-art { border-radius: 0; }
+
+.official-accounts {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 12px 20px; margin-bottom: 16px;
+  padding: 17px 18px; background: #17262e; border: 1px solid var(--stroke); border-radius: 16px;
+}
+.official-intro { flex: 1 1 315px; display: flex; align-items: center; gap: 13px; }
+.official-intro > svg { flex: none; color: var(--accent); }
+.official-intro strong { font-weight: 600; font-size: 16px; }
+.official-intro p { font-size: 13px; line-height: 1.5; margin-top: 5px; color: var(--text-2); }
+.official-actions, .official-tracks { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.official-accounts .official-tracks { flex-basis: 100%; padding-left: 33px; }
+.official-link { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+.full-player .fp-quality { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.official-badge .src-badge { padding: 3px 6px; }
+.official-badge { display: inline-flex; align-items: center; gap: 3px; padding: 0; border: 0; color: var(--text-2); background: none; cursor: pointer; }
+.official-badge:hover { color: var(--accent); }
+.fp-quality .official-tracks { gap: 4px; margin-top: 5px; }

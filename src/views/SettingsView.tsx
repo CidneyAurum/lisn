@@ -1,8 +1,10 @@
+import { useLimbusVisible } from '../hooks/useLimbusVisible'
 import { useEffect, useState } from 'react'
 import { FolderOpen } from 'lucide-react'
 import { useStore, getAudio } from '../stores/store'
 
 export function SettingsView(): JSX.Element {
+  const lyricsVisible = useLimbusVisible()
   const settings = useStore(s => s.settings)
   const showToast = useStore(s => s.showToast)
   const refreshSettings = useStore(s => s.refreshSettings)
@@ -71,11 +73,13 @@ export function SettingsView(): JSX.Element {
               <button
                 className="mini-btn"
                 onClick={async () => {
-                  const visible = await window.glass.limbusToggle()
-                  showToast(visible ? '桌面歌词已显示' : '桌面歌词已隐藏')
+                  try {
+                    const visible = await window.glass.limbusToggle()
+                    showToast(visible ? '桌面歌词已显示，下次启动将自动恢复' : '桌面歌词已隐藏')
+                  } catch { showToast('桌面歌词启动失败，请重试') }
                 }}
               >
-                显示 / 隐藏
+                {lyricsVisible ? '隐藏桌面歌词' : '显示桌面歌词'}
               </button>
             </div>
           </div>

@@ -21,11 +21,11 @@ export function SearchView(): JSX.Element {
 
   const platforms = useMemo(() => {
     const set = new Set<string>()
-    results.forEach(r => r.origins.forEach(o => set.add(o.platform)))
+    results.forEach(r => r.origins.forEach(o => { if (o.platform !== 'mg') set.add(o.platform) }))
     return Array.from(set)
   }, [results])
   const filtered = useMemo(() => srcFilter === 'all' ? results : results.filter(r => r.origins.some(o => o.platform === srcFilter)), [results, srcFilter])
-  const PLAT_LABEL: Record<string, string> = { wy: '网易', kw: '酷我', kg: '酷狗', tx: 'Q音', mg: '咪咕' }
+  const PLAT_LABEL: Record<string, string> = { wy: '网易', kw: '酷我', kg: '酷狗', tx: 'Q音' }
 
   const history = useStore(s => s.searchHistory)
   return <div className="search-view">

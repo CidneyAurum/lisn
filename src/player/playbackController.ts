@@ -241,7 +241,8 @@ export class PlaybackController {
     signal.addEventListener('abort', abort, { once: true })
     try {
       return await guarded(window.glass.resolve(song, state.quality, state.pinnedSourceId, {
-        requestId: id, remainingMs: left, exclude: [...this.failedRoutes],
+        // 旧版可能在剩下不到 200ms 时才开始读媒体。为首包与解码留出时间。
+        requestId: id, remainingMs: Math.max(1, left - Math.min(2300, Math.floor(left / 3))), exclude: [...this.failedRoutes],
         resources: [...this.failedFiles, ...(alternateFor?.resourceId ? [alternateFor.resourceId] : [])],
         excludeProviders: [...this.noticeProviders, ...this.slowProviders, ...(alternateFor ? [alternateFor.providerId] : [])],
         standby: !!alternateFor,
@@ -384,7 +385,7 @@ export class PlaybackController {
         if (!this.latest.isCurrent(signal)) return
         let kind = classify(e, isLocal(song))
         if (kind === 'device' || item.local) { this.finish(song, kind); return }
-        if (window.glass.streamFailure && (kind === 'format' || kind === 'network')) {
+        if (window.glass.streamFailure && (kind === 'format' || kind === 'network' || kind === 'timeout')) {
           kind = await window.glass.streamFailure(item.streamUrl).catch(() => undefined) ?? kind
           if (!this.latest.isCurrent(signal)) return
         }

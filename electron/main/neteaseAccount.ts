@@ -8,7 +8,7 @@ import { exactVersion } from './sources/catalog'
 type Cookie = Record<string,string>
 export type Grant = { uid:string; nickname:string; cookie:Cookie; method:'qr'|'website' }
 export type MusicOperation = 'cloudsearch'|'login_qr_key'|'login_qr_create'|'login_qr_check'|'login_status'|
-  'login_refresh'|'logout'|'user_playlist'|'playlist_track_all'|'song_detail'|'playlist_detail'|'likelist'|'user_cloud'|'song_url_v1'|'song_download_url_v1'|'lyric'
+  'login_refresh'|'logout'|'user_playlist'|'playlist_track_all'|'song_detail'|'playlist_detail'|'likelist'|'user_cloud'|'song_url_v1'|'song_download_url_v1'|'lyric'|'recommend_songs'
 export type AccountTransport = (name:MusicOperation, data:Record<string,unknown>, options:{
   signal?:AbortSignal; website:boolean; webFetch?:(url:string,init:RequestInit)=>Promise<Response>
 })=>Promise<{status:number;body:any;cookie?:string[]}>
@@ -250,6 +250,13 @@ export class NeteaseAccount {
     const grant=this.grant
     this.invalidate()
     if (grant?.method==='qr') await this.request('logout',{},grant,AbortSignal.timeout(3000)).catch(()=>{})
+  }
+  async daily(){
+    const r=await this.request('recommend_songs',{},await this.active())
+    const rows=r.body?.data?.dailySongs
+    if(!Array.isArray(rows))throw new AccountError('offline')
+    const songs=rows.slice(0,100).map(accountSong).filter((s:Song|undefined):s is Song=>!!s)
+    return {songs,total:songs.length,more:false}
   }
   async playlists(page:number){
     const user=await this.active(),size=30

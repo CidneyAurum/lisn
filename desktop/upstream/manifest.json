@@ -1,0 +1,17 @@
+{
+  "repository": "https://github.com/maotoumao/MusicFreeDesktop",
+  "tag": "v1.0.2",
+  "revision": "809600ead2b22ddf4e3a8a7e50b6c28183f53403",
+  "license": "AGPL-3.0-only",
+  "files": {
+    "LICENSE": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0",
+    "src/common/constant.ts": "37fd4e96d108b913a854dc43e769519564f826e8c93bb6cf6c8938e1ede7bf21",
+    "src/common/delay.ts": "7e0e8f9b029d40a4f12dbea9ae320e6ff64805029211a9a4bbcedad962da92df",
+    "src/infra/pluginManager/main/getMediaSourceAdapter.ts": "0bfe449efdf4e0cd0bc5af6ebd3552c121a75aff494f1bc62bddb4e1f8cdb9fb",
+    "src/infra/pluginManager/main/mediaSource.ts": "5568a650b04f605358ff9039b5894dfca1f765eee8f61fb70c31fac9f5a78f45",
+    "src/renderer/mainWindow/core/trackPlayer/resolveSourcePreferLocal.ts": "5c342152c25658a49b39f687a429052cfe828b908f3faaf316177a23fee45886",
+    "src/renderer/mainWindow/core/trackPlayer/similarMusic.ts": "2aa1b5ed5a0004368a0690abc28fee68c05ef92a78619b497b0e4453a0385e18",
+    "src/renderer/mainWindow/core/trackPlayer/similarSource.ts": "b47b19bbc681382c6a4b18eeee10c8d9c3951c3a65d8abcb881bb8a8a0778adc",
+    "src/renderer/mainWindow/core/trackPlayer/sourceCache.ts": "e7c0f8b6a2b826f825232d0a19a2f714fe8495ddbfba85412fb65d07820451cf"
+  }
+}

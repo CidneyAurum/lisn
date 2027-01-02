@@ -1,0 +1,11 @@
+{
+  "repository": "NuclearPlayer/nuclear-plugin-bandcamp",
+  "revision": "2e789d3bced87ddc67cdbb822d2dcbb73e89b3a5",
+  "files": {
+    "LICENSE": "8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef",
+    "src/types.ts": "39588573c0e73a451721e6f0b0030eeb5eb5c73a7b9d1f16ddecd3ad2a9e0859",
+    "src/config.ts": "e917d2bbf1da79e14ab718b4187bdd88756e953fbe9c10215f1b0f210b48948e",
+    "src/search.ts": "94052f871067479a0215ee9d2c731bbd7c91fa2ea8d40e8bf34aca3fbf092cae",
+    "src/html.ts": "4b31112251165fadc7a663fdfb1234e807fbaf95b637d6aabce8e847b5a1c9cb"
+  }
+}

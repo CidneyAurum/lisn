@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'self';script-src 'self';media-src lisn-stream:;img-src 'self' lisn-art: data:;connect-src 'none';object-src 'none';base-uri 'none';form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>聆 LISN · Windows 2.0 Beta</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg aria-hidden="true" id="symbols" width="0" height="0"><defs>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7.2"/><path d="M16 16l5 5"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M6 4.8Q6 3 7.7 4l12.1 7q1.4 1 0 2L7.7 20Q6 21 6 19.2Z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="4.1"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M5 5l14 14M19 5L5 19"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M4 5q0-1.6 1.6-.6l9.9 6.8q1.3.8 0 1.6l-9.9 6.8Q4 20.6 4 19Z"/><path d="M19 5v14" stroke-width="2.7"/></symbol>
+  <symbol id="i-sound" viewBox="0 0 24 24"><path d="M11.5 4L6 9H3v6h3l5.5 5zM16 8q3 4 0 8m3-11q5 7 0 14"/></symbol>
+  <symbol id="i-route" viewBox="0 0 24 24"><path d="M3 6h6c5 0 3 12 9 12h3m-3-3 3 3-3 3M3 18h4q2 0 3-2m4-8q1-2 4-2h3l-3-3m0 6 3-3"/></symbol>
+  <symbol id="i-note" viewBox="0 0 24 24"><path d="M9 17V6l11-2v11M9 10l11-2"/><ellipse cx="6" cy="17" rx="3" ry="2.5"/><ellipse cx="17" cy="15" rx="3" ry="2.5"/></symbol>
+  <symbol id="i-add" viewBox="0 0 24 24"><path d="M4 12h16M12 4v16"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M4 12l5 5L20 6"/></symbol>
+  <symbol id="i-queue" viewBox="0 0 24 24"><path d="M3 5h18M3 11h11M3 17h9m5-5 5 4-5 4z"/></symbol>
+  <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.7v.5"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10l9-7 9 7v10H3zM9 20v-7h6v7"/></symbol>
+  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20S2.5 14 2.5 8.5C2.5 3.3 8.4 1.8 12 6c3.6-4.2 9.5-2.7 9.5 2.5C21.5 14 12 20 12 20Z"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v6l4 2"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M2.5 6a2 2 0 0 1 2-2H9l3 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4.5a2 2 0 0 1-2-2Z"/></symbol>
+  <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M5 18a4 4 0 0 1 .15-8A7 7 0 0 1 19 9a4.6 4.6 0 0 1-.6 9Z"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 15A9 9 0 1 1 9 3a9 9 0 0 0 11 12Z"/></symbol>
+  <symbol id="i-lyric" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="16" rx="3"/><path d="M6 11h5m3 0h4M6 15h2m3 0h7"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 3v11m-5-4 5 5 5-5M4 16v4h16v-4"/></symbol>
+  <symbol id="i-repeat" viewBox="0 0 24 24"><path d="M3 10V8a2 2 0 0 1 2-2h15l-3-3m3 3-3 3M21 14v2a2 2 0 0 1-2 2H4l3-3m-3 3 3 3"/></symbol>
+  <symbol id="i-select" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+  <symbol id="i-disk" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><path d="M12 6a6 6 0 0 0-6 6"/></symbol>
+</defs></svg>
+<aside>
+ <button id="home" title="首页"><img src="icon.png" alt=""><strong>聆 LISN</strong></button>
+ <nav>
+  <button id="browse" aria-pressed="true"><svg><use href="#i-home"/></svg>发现音乐</button>
+  <button id="queue"><svg><use href="#i-queue"/></svg>播放队列 <small id="count">0</small></button>
+  <button id="cloud"><svg><use href="#i-cloud"/></svg>我的网易云</button>
+  <h3>音乐库</h3>
+  <button id="liked"><svg><use href="#i-heart"/></svg>我的收藏</button>
+  <button id="recent"><svg><use href="#i-clock"/></svg>最近播放</button>
+  <button id="file"><svg><use href="#i-folder"/></svg>本地音乐</button>
+  <button id="old"><svg><use href="#i-disk"/></svg>我的歌单</button>
+ </nav>
+ <div class="base"><button id="lyricPanel"><svg><use href="#i-lyric"/></svg>歌词演出</button><button id="logButton"><svg><use href="#i-help"/></svg>播放记录</button></div>
+</aside>
+<header>
+  <form id="search">
+    <svg><use href="#i-search"/></svg>
+    <input id="query" maxlength="155" placeholder="搜索歌曲或音乐人" aria-label="搜索歌曲或音乐人" autocomplete="off" spellcheck="false">
+    <button id="reset" type="button" aria-label="清空" hidden><svg><use href="#i-close"/></svg></button>
+    <button type="submit">搜索</button>
+  </form>
+  <select id="pick" aria-label="音源"><option value="auto">自动选择音源</option><option value="bc">Bandcamp</option><option value="au">Audius</option></select>
+  <button id="theme" title="切换配色"><svg><use href="#i-moon"/></svg></button>
+</header>
+<main>
+  <section id="empty">
+    <div class="feature">
+      <div class="pitch">
+        <span class="eyebrow">L I S N　/　声音收藏</span>
+        <h1 id="greeting">今天，想听些什么？</h1>
+        <p id="greetings">找一首新歌，或打开你的音乐库。</p>
+        <button id="focus"><svg><use href="#i-search"/></svg>查找音乐</button>
+      </div>
+      <div class="record" aria-hidden="true"><div class="sleeve"></div><div class="vinyl"><div></div></div></div>
+    </div>
+    <section class="suggest">
+      <h2>探索风格</h2>
+      <div id="suggestions"><button>City Pop</button><button>Jazz</button><button>Dream Pop</button><button>Ambient</button><button>Post Rock</button></div>
+    </section>
+    <div class="subhead"><h2>最近播放</h2><button id="allRecent">查看全部 ›</button></div>
+    <div id="recents"></div>
+  </section>
+  <section id="listing" hidden>
+    <div class="summary"><h2 id="summary"></h2><span id="info"></span><button id="return" hidden>返回</button><button id="clear" hidden>清空队列</button></div>
+    <div id="commands"></div>
+    <div class="columns"><span>歌曲 / 音乐人</span><span>音源</span><span>时长</span><span>操作</span></div>
+    <div id="rows" role="list"></div>
+    <div id="nothing" hidden></div>
+    <div id="pages" hidden><button id="earlier">上一页</button><span id="pageNo"></span><button id="later">下一页</button></div>
+  </section>
+</main>
+<section id="studio" hidden>
+ <div class="studioHead"><button id="fold"><svg><use href="#i-select"/></svg>收起</button>
+ <button id="styleButton">演出设置</button></div>
+ <div class="immersive">
+   <div class="albumPanel"><div id="jacket"></div><h2 id="stageTitle"></h2><p id="stageArtist"></p></div>
+   <div class="lyricsView"><canvas id="stage"></canvas><div id="lines"></div><p id="lyricStatus"></p>
+    <div class="miniTools"><button id="attach">载入 LRC</button><button id="onlineLyrics">匹配歌词</button>
+     <select id="language" aria-label="歌词语言"><option value="both">双语</option><option value="original">原文</option><option value="zh">中文</option></select></div>
+   </div>
+ </div>
+</section>
+<footer>
+  <div id="current">
+    <button id="cover" title="沉浸播放"></button>
+    <div class="info"><b id="title">尚未选择歌曲</b><span id="artist">聆 LISN</span><small id="origin"></small></div>
+    <button id="like" title="收藏当前歌曲" aria-label="收藏当前歌曲" disabled><svg><use href="#i-heart"/></svg></button>
+  </div>
+  <div class="transport">
+    <div class="keys">
+      <button id="mode" title="顺序播放"></button>
+      <button id="prev" title="上一首" aria-label="上一首" disabled><svg><use href="#i-next"/></svg></button>
+      <button id="toggle" class="round" aria-label="播放" title="播放" disabled><svg><use href="#i-play"/></svg></button>
+      <button id="next" title="下一首" aria-label="下一首" disabled><svg><use href="#i-next"/></svg></button>
+      <button id="alternative" title="仅本曲换源" disabled><svg><use href="#i-route"/></svg></button>
+    </div>
+    <div class="timeline"><time id="position">0:00</time><input aria-label="进度" id="seek" type="range" min="0" max="1" value="0" step="0.1" disabled><time id="duration">0:00</time></div>
+  </div>
+  <div class="right">
+    <label><svg><use href="#i-sound"/></svg><input type="range" id="volume" value="25" aria-label="音量"></label>
+    <button id="overlay"><svg><use href="#i-lyric"/></svg>桌面歌词</button>
+  </div>
+</footer>
+<div class="line"><span id="status" role="status">待播放</span><button id="recovery" hidden>仅本曲查找公开来源</button><span class="build">LISN　2.0 β</span></div>
+<dialog id="trace"><div><h2>播放记录</h2><button id="hide" aria-label="关闭"><svg><use href="#i-close"/></svg></button></div><ol></ol><p>仅保留本次运行的 36 条记录，不写入文件。</p></dialog>
+<dialog id="settings"><div class="dialogHeading"><h2>歌词演出</h2><button data-close aria-label="关闭"><svg><use href="#i-close"/></svg></button></div>
+ <div class="fields">
+ <label>显示语言<select id="lyricLanguage"><option value="both">双语</option><option value="original">原文</option><option value="zh">中文</option></select></label>
+ <label>表现形式<select id="look"><option value="stage">逐字演出</option><option value="plain">整行显示</option></select></label>
+ <label>桌面位置<select id="place"><option value="bottom">下方</option><option value="center">居中</option><option value="top">上方</option></select></label>
+ <label>震动强度<select id="power"><option value="0">关闭</option><option value="0.5">轻微</option><option value="1">标准</option><option value="1.6">强烈</option></select></label>
+ <label>文字颜色<input type="color" id="color"></label><label>描边与辉光<input type="color" id="accent"></label>
+ </div>
+ <label class="slider">字号<input id="size" type="range" min="20" max="84"><output id="sizeLabel"></output></label>
+ <label class="slider">时间微调<input id="offset" type="range" step="50" min="-5000" max="5000"><output id="offsetLabel"></output></label>
+ <label class="auto"><input type="checkbox" id="automatic">公开曲目自动匹配歌词</label>
+ <p>打开后，用曲名和歌手查询 LRCLIB。网易云曲目仅使用原账号接口。本地音频优先读取同名 .lrc 与 .zh.lrc 文件。</p>
+ <div class="actions"><button id="preview">预览 8 秒</button><button id="showStage">沉浸播放</button><button id="stageSwitch">开启桌面歌词</button></div>
+</dialog>
+<dialog id="saveDialog"><h2>将队列存为歌单</h2><form id="sheetForm"><input id="sheetName" required maxlength="48" aria-label="歌单名称" placeholder="输入名称" autocomplete="off">
+<div class="actions"><button type="button" data-close>取消</button><button type="submit" class="primary">保存</button></div></form></dialog>
+<dialog id="qr"><div class="dialogHeading"><h2>网易云音乐</h2><button data-close aria-label="关闭"><svg><use href="#i-close"/></svg></button></div>
+ <img id="code" alt="网易云登录二维码" hidden><p id="qrText"></p><button id="qrRetry" hidden>重新获取</button></dialog>
+<dialog id="confirm"><h2 id="ask"></h2><p id="detail"></p><div class="actions"><button id="cancel">取消</button><button id="accept">继续</button></div></dialog>
+<script src="core.js"></script><script src="timeline.js"></script><script src="visual.js"></script>
+<script src="controller.js"></script><script src="shell.js"></script><script src="panels.js"></script>
+</body></html>

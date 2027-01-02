@@ -20,6 +20,7 @@
     "module/playlist_track_all.js": "787aecddc2d29e7a0523974ad78e470b6e647b7d0687697d6cdba0565aca2dfe",
     "module/song_url_v1.js": "54a3d8cb82297e3a8a3361e70c430c5b9c3b278b641535786fb74a173fe25334",
     "module/song_download_url_v1.js": "df90f15ae9449110868aec536cdfd3fd030ac514a261fab3e76f921e8f594795",
+    "module/recommend_songs.js": "5aee4fad9ea8a9636387d71b94a3e080b5403e9a77881ee5bb9ef4e47cac0632",
     "module/lyric.js": "f81c151ac74abce8fc1dd9e520d820fa993f59487b46255840c3fb80c474ee91",
     "module/song_detail.js": "a85e79d888667b645301597a8c755fc468d62be0506fa94ca98e551bf4ee58a9",
     "module/playlist_detail.js": "24016c435f942e9debd49053cd0d74fa5117f02db8062258583a10ddfe5af6e2",

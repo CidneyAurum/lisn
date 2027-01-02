@@ -1,8 +1,23 @@
 # 聆 LISN
 
-Windows 桌面音乐播放器，支持本地曲库、网易云账号、可选的音源插件和独立桌面歌词演出。
+Windows 音乐播放器，支持公开曲库、网易云账号、本地音乐和独立的桌面歌词演出。
 
-[下载 Windows 0.3.3](https://github.com/CidneyAurum/lisn/releases/tag/v0.3.3) · [核对 SHA-256](https://github.com/CidneyAurum/lisn/releases/download/v0.3.3/SHA256SUMS.txt) · [音源说明](SOURCES.md) · [开发与测试](PLAYBACK.md)
+**[Windows 2.0 Beta 1](https://github.com/CidneyAurum/lisn/releases/tag/v2.0.0-beta.1)**　·　[便携版](https://github.com/CidneyAurum/lisn/releases/download/v2.0.0-beta.1/LISN-2.0.0-beta.1-x64.exe)　·　[安装版](https://github.com/CidneyAurum/lisn/releases/download/v2.0.0-beta.1/LISN-Setup-2.0.0-beta.1.exe)　·　[SHA-256](https://github.com/CidneyAurum/lisn/releases/download/v2.0.0-beta.1/SHA256SUMS.txt)
+
+## Windows 2.0 测试版
+
+- 在「发现音乐」搜索 Bandcamp 和 Audius，选曲直接串流。在「我的网易云」管理扫码登录和查看账号歌单。账号与公开曲库各自授权。
+- 从侧栏进入收藏、最近播放、歌单和本地音乐。底部控制条支持切歌、换源和播放模式。关闭后保留队列和进度，重开保持暂停。
+- 点击封面打开沉浸播放。在「歌词演出」切换原文、中文和双语。原文和译文均支持逐字震动，桌面窗口保持透明、置顶和鼠标穿透。
+
+**当前限制**　部分网易云播放授权请求可能返回 -460，账号登录成功和歌单可读不能证明该曲可以播放。公开音乐的实际覆盖取决于授权与服务情况。Windows 构建未签名，请从本仓库 Releases 下载并校验。
+
+[2.0 使用、开发与验证说明](desktop/README.md)　·　[源代码与组件归属](desktop/NOTICE.md)　·　[上一正式版 0.3.2](https://github.com/CidneyAurum/lisn/releases/tag/v0.3.2)
+
+<details>
+<summary>0.3 系列的旧版用法和源码</summary>
+
+以下内容仅适用于旧版。2.0 的构建和使用入口位于 desktop 目录。
 
 ## 本曲来源
 
@@ -64,3 +79,5 @@ pnpm run test:ui
 ```
 
 应用不随包提供商业音乐、公共账号或开发者私钥。在线内容受服务、账号、地区及曲目授权范围影响。连接和测试方法见[音源说明](SOURCES.md)。
+
+</details>

@@ -1,10 +1,13 @@
 'use strict'
+const {extension,fmaStream,streetList,streetArt,fmaArt}=require('./public.cjs')
 const {searchTracks,extractDataTralbum}=require('./bandcamp.cjs')
 const {exactRows,durationOk}=require('./core.cjs')
 const norm=x=>String(x||'').normalize('NFKC').toLowerCase().replace(/\s+/g,'')
 const label=x=>String(x||'').trim().slice(0,184)
 const audioBase='https://api.audius.co/v1/'
 function safe(input,name){
+  if(name==='sv')return streetList(input)
+  if(name==='fm')return fmaStream(input)
   try{
     const u=new URL(input)
     if(u.protocol!=='https:'||u.username||u.password||u.port)return false
@@ -16,6 +19,8 @@ function safe(input,name){
   return false
 }
 function artwork(input,k){
+  if(k==='fm')return fmaArt(input)
+  if(k==='sv')return streetArt(input)?input:undefined
   try{
    const u=new URL(input)
    if(u.protocol!=='https:'||u.username||u.password||u.port||u.search||u.hash)return
@@ -97,6 +102,7 @@ function bandAllowed(row,meta){
  return {duration:t.duration,source:t.file['mp3-128']}
 }
 function sources(get){
+  const extraSources=extension(get)
   async function json(url,init,signal){
     const r=await get(url,{...init,credentials:'omit',redirect:'error',cache:'no-store',signal:AbortSignal.any([signal,AbortSignal.timeout(9500)])})
     if(!r.headers.get('content-type')?.includes('json')){await r.body?.cancel();throw Error('unavailable')}
@@ -120,6 +126,7 @@ function sources(get){
     return a.data.map(audiusFields).filter(Boolean)
   }
   async function detail(row,signal){
+    if(row.platform==='sv'||row.platform==='fm')return extraSources.detail(row,signal)
     if(row.platform==='bc'){
       const res=await get(bandUrl(row),{credentials:'omit',cache:'no-store',signal:AbortSignal.any([signal,AbortSignal.timeout(11000)]),
         redirect:'error',headers:{Accept:'text/html'}})
@@ -135,7 +142,8 @@ function sources(get){
     return {source:req+'/stream?app_name=LISN',duration:item.duration}
   }
   async function match(row,k,signal){
-    const results=await (k==='bc'?bc:au)(row.title+' '+row.artist,signal)
+    if(!['bc','au','sv','fm'].includes(k)||row.scope!=='public'||!row.duration)return null
+    const results=await ({bc,au,sv:extraSources.sv,fm:extraSources.fm})[k](row.title+' '+row.artist,signal)
     const candidates=results.filter(t=>norm(t.artist)===norm(row.artist)&&norm(t.title)===norm(row.title))
     if(candidates.length!==1||!row.duration)return null
     const item=candidates[0]
@@ -152,6 +160,6 @@ function sources(get){
     if(!r.headers.get('content-type')?.includes('text/html')){await r.body?.cancel();throw Error('unavailable')}
     return discography(row,await bounded(r,3000000))
   }
-  return {bc,au,detail,match,artist}
+  return {...extraSources,bc,au,detail,match,artist}
 }
 module.exports={discography,artwork,safe,sources,audiusFields,bandAllowed,norm,decodeMeta}

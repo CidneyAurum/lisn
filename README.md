@@ -2,11 +2,13 @@
 
 Windows 音乐播放器，支持公开曲库、网易云账号、本地音乐和独立的桌面歌词演出。
 
-**[Windows 2.0 Beta 1](https://github.com/CidneyAurum/lisn/releases/tag/v2.0.0-beta.1)**　·　[便携版](https://github.com/CidneyAurum/lisn/releases/download/v2.0.0-beta.1/LISN-2.0.0-beta.1-x64.exe)　·　[安装版](https://github.com/CidneyAurum/lisn/releases/download/v2.0.0-beta.1/LISN-Setup-2.0.0-beta.1.exe)　·　[SHA-256](https://github.com/CidneyAurum/lisn/releases/download/v2.0.0-beta.1/SHA256SUMS.txt)
+**[Windows 2.0 Beta 2](https://github.com/CidneyAurum/lisn/releases/tag/v2.0.0-beta.2)**　·　[便携版](https://github.com/CidneyAurum/lisn/releases/download/v2.0.0-beta.2/LISN-2.0.0-beta.2-x64.exe)　·　[安装版](https://github.com/CidneyAurum/lisn/releases/download/v2.0.0-beta.2/LISN-Setup-2.0.0-beta.2.exe)　·　[SHA-256](https://github.com/CidneyAurum/lisn/releases/download/v2.0.0-beta.2/SHA256SUMS.txt)
 
 ## Windows 2.0 测试版
 
-- 在「发现音乐」搜索 Bandcamp 和 Audius，选曲直接串流。在「我的网易云」管理扫码登录和查看账号歌单。账号与公开曲库各自授权。
+Beta 2 修复了 Windows 短路径下便携版误报配置读取失败的问题。原有设置和歌单可直接沿用，不需要清空用户数据。
+
+- 在「发现音乐」搜索 Bandcamp、Audius、街声 StreetVoice 和 Free Music Archive。搜索结果按来源分批到达，可直接点选来源并播放。在「我的网易云」管理扫码登录和查看账号歌单。账号与公开曲库各自授权。
 - 从侧栏进入收藏、最近播放、歌单和本地音乐。底部控制条支持切歌、换源和播放模式。关闭后保留队列和进度，重开保持暂停。
 - 点击封面打开沉浸播放。在「歌词演出」切换原文、中文和双语。原文和译文均支持逐字震动，桌面窗口保持透明、置顶和鼠标穿透。
 

@@ -294,3 +294,10 @@ nav button #count{flex-shrink:0}
  #home strong{font-size:18px}
  #home{gap:8px}
 }
+
+.source .sv{background:#ffeadc;color:#993c15}
+.source .fm{background:#e0eff8;color:#235778}
+
+#matches{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:3px}
+#matches button{font-size:12px;color:var(--gray);border:1px solid var(--line);border-radius:18px;padding:5px 12px}
+#matches button[aria-pressed=true]{background:var(--wash);color:var(--accent);border-color:transparent;font-weight:600}

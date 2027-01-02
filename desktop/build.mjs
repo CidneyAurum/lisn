@@ -54,6 +54,12 @@ for(const f of fs.readdirSync('online')){
  if(!/^[a-zA-Z0-9-]+\.(js|cjs|html|css)$/.test(f))throw Error('Unexpected build input: '+f)
  copy('online/'+f,f)
 }
+buildSync({...server,stdin:input("export {Converter} from 'opencc-js'"),minify:true,outfile:dest('opencc.cjs')})
+copy('node_modules/opencc-js/LICENSE','OPENCC-LICENSE.txt')
+copy('node_modules/opencc-js/LICENSES/Apache-2.0.txt','OPENCC-APACHE.txt')
+copy('node_modules/opencc-js/THIRD_PARTY_LICENSES.md','OPENCC-THIRD-PARTY.md')
+copy('node_modules/hls.js/dist/hls.light.min.js','hls.js')
+copy('node_modules/hls.js/LICENSE','HLS-LICENSE.txt')
 for(const file of ['NOTICE.md','LICENSE'])copy(file,file)
 for(const file of ['icon.ico','icon.png'])copy('../build/'+file,file)
 write('package.json',JSON.stringify({name:'lisn',productName:'LISN',version,main:'main.cjs',description:'聆 LISN · 在线音乐、本地曲库与桌面歌词',author:'LISN',license:'AGPL-3.0-only'}))

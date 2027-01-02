@@ -63,6 +63,7 @@ test('封面与媒体有独立的白名单，临时链接只接受指定上游�
 })
 test('一侧接口报错仍可检索，排除重复及无关模糊结果',async()=>{
  const g=new Gateway({})
+ g.sources.sv=g.sources.fm=async()=>[]
  g.sources.bc=async()=>[{...item,title:'Test Test',artist:'Tester'},item,{...item,title:'Test Test',artist:'Tester'}]
  g.sources.au=async()=>[{...peer,title:'Unrelated',artist:'Testera Cristian'}]
  const page=await g.search('Test Test Tester')

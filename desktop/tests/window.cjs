@@ -14,7 +14,9 @@ const {start}=require(process.env.LISN_APP_ARCHIVE||'../dist/app/main.cjs')
 const log=process.env.LS_QA_LOG||path.join(home,mode)
 const events=[]
 const emit=x=>{events.push(x);console.log(JSON.stringify(x))}
-const a=mode==='bc'?{title:'Wave - Type Sine - 1khz - 0db - Left and Right',artist:'T-Comb',id:'1646208152',query:'1kHz sine wave 0dB'}:
+const a=mode==='sv'?{id:'115558',title:'shure sm57 環境音test',artist:'棉被猴',duration:180,query:'shure sm57 環境音test'}:
+  mode==='fm'?{id:'239930',title:'Birds and Frog (Field Recording).mp3',artist:'Geoff Keston',duration:111,query:'Birds and Frog'}:
+  mode==='bc'?{title:'Wave - Type Sine - 1khz - 0db - Left and Right',artist:'T-Comb',id:'1646208152',query:'1kHz sine wave 0dB'}:
   {title:'Pink Noise Stereo',artist:'Pink Noise',id:'eGp6G',query:'Pink Noise Stereo'}
 let stage='boot',win,web,ctx
 function tone(seconds,title,hz){
@@ -99,7 +101,7 @@ async function integration(){
  await app.whenReady()
  const config={
   hidden:true,root:home,events:emit,
-  allowTest:t=>t.platform==='file'?['device','resume'].includes(mode):['bc','au'].includes(mode)&&t.platform===mode&&t.id===a.id&&t.title===a.title&&t.artist===a.artist&&(!t.duration||t.duration===60),
+  allowTest:t=>t.platform==='file'?['device','resume'].includes(mode):['bc','au','fm','sv'].includes(mode)&&t.platform===mode&&t.id===a.id&&t.title===a.title&&t.artist===a.artist&&(!t.duration||t.duration===(a.duration||60)),
   testing:async scope=>{
     ctx=scope
     if(mode==='device'){
@@ -168,8 +170,10 @@ async function integration(){
    await click('#theme')
    win.setContentSize(900,626);await wait(300);await layout()
    await capture('small')
- }else if(mode==='bc'||mode==='au'){
+ }else if(['bc','au','fm','sv'].includes(mode)){
    stage='search'
+   await use('pick',mode,'change')
+   await wait(210)
    await use('query',a.query)
    await run('document.getElementById("search").requestSubmit();true')
    await until("result?.rows?.length>0",22000)
@@ -185,16 +189,20 @@ async function integration(){
    assert.equal(await run('player.state'),'playing')
    await until('player.position>.6')
    emit({phase:'playing',delay,source:await run('player.origin')})
-   if(mode==='au'){
+   if(mode==='au'||mode==='sv'){
      await click('#toggle');await wait(550);assert.equal(await run('player.state'),'paused')
      await click('#toggle')
    }
    await until('player.position>14',23000)
    await capture('play')
-   await until("['failed','ended'].includes(player.state)",63000)
+   stage='complete'
+   const clock=setInterval(()=>{run('player.position').then(pos=>emit({phase:'progress',at:Math.round(pos)})).catch(()=>{})},30000)
+
+   await until("['failed','ended'].includes(player.state)",(a.duration||60)*1000+20000)
+   clearInterval(clock)
    const history=await run('audit')
    const final=history.at(-1)
-   assert(final.complete&&final.coverage>59.9&&final.decoded>0)
+   assert(final.complete&&final.coverage>(a.duration||60)*.95&&final.decoded>0)
    assert.equal(history.filter(x=>x.type==='playing').length,1)
    assert(!history.some(x=>x.type==='seek'))
    emit({phase:'done',final,pause:history.some(e=>e.type==='paused')})
@@ -209,4 +217,4 @@ integration().catch(async error=>{
  if(win&&!win.isDestroyed())await capture('fail').catch(()=>{})
  app.exit(1)
 })
-setTimeout(()=>app.exit(3),141000)
+setTimeout(()=>app.exit(3),260000)

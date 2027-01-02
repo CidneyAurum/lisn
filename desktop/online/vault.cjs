@@ -3,14 +3,14 @@ const path=require('node:path')
 const fs=require('node:fs')
 const {createHash}=require('node:crypto')
 const {Readable}=require('node:stream')
-const {LocalLibrary,readState,replaceText,siblingArt,siblingText,withTranslation,parseSynced,rescueFlac}=require('./services.cjs')
+const {LocalLibrary,readState,replaceText,writeState,siblingArt,siblingText,withTranslation,parseSynced,rescueFlac}=require('./services.cjs')
 const {safe,artwork,norm}=require('./sources.cjs')
 const idOf=value=>createHash('sha256').update(value).digest('hex').slice(0,32)
 const clean=x=>typeof x==='string'?x.trim().slice(0,240):''
 const goodTime=x=>Number.isFinite(x)&&x>0&&x<86400?x:0
 const typeOf={mp3:'audio/mpeg',m4a:'audio/mp4',wav:'audio/wav',flac:'audio/flac',ogg:'audio/ogg',opus:'audio/ogg',aac:'audio/aac'}
 function validKey(row){
-  return row&&['au','bc','file','wy'].includes(row.platform)&&typeof row.id==='string'&&/^[a-zA-Z0-9]{1,36}$/.test(row.id)
+  return row&&['au','bc','sv','fm','file','wy'].includes(row.platform)&&typeof row.id==='string'&&/^[a-zA-Z0-9]{1,36}$/.test(row.id)
 }
 function portable(row){
   if(!validKey(row))return
@@ -19,6 +19,11 @@ function portable(row){
   const {platform,id}=row
   const data={id,platform,title:clean(row.title),artist:clean(row.artist),album:clean(row.album),duration:goodTime(row.duration)}
   if(platform==='wy')return /^\d+$/.test(id)?{...data,scope:'account'}:undefined
+  if(platform==='sv'&&!/^\d{1,15}$/.test(id))return
+  if(platform==='fm'){
+    if(!/^\d{1,15}$/.test(id)||!require('./public.cjs').fmaPage(row.page))return
+    data.page=row.page
+  }
   if(platform==='bc'){
     if(!safe(row.page,'track')||!/^\d+$/.test(id))return
     const u=new URL(row.page)
@@ -68,6 +73,13 @@ class Vault{
   this.prefs=readState(path.join(root,'settings.json'))||{}
   this.stateFile=path.join(this.dir,'listen.json')
   this.state=readState(this.stateFile)||{}
+  this.invalidPrimary=false
+  if(fs.existsSync(this.stateFile)){
+    try{
+      const value=JSON.parse(fs.readFileSync(this.stateFile,'utf8'))
+      this.invalidPrimary=!value||typeof value!=='object'||Array.isArray(value)
+    }catch{this.invalidPrimary=true}
+  }
   this.likes=safeSet(this.state.likes,2000)
   this.history=safeSet(this.state.recent,80)
   this.queue=safeSet(this.state.queue,500)
@@ -90,6 +102,12 @@ class Vault{
   const snap={...this.state,sheets:this.sheets,likes:this.likes,recent:this.history,queue:this.queue,current:this.current}
   const text=JSON.stringify(snap)
   if(text===this.written)return
+  if(this.invalidPrimary){
+    // Use the existing atomic writer to retain a damaged original before recovery.
+    writeState(this.stateFile,snap)
+    this.invalidPrimary=false;this.safeCopy=true;this.written=text
+    return
+  }
   if(fs.existsSync(this.stateFile)&&!this.safeCopy){
     const data=readState(this.stateFile)
     if(data)replaceText(this.stateFile+'.previous',JSON.stringify(data))
@@ -171,7 +189,7 @@ class Vault{
    const queue=(await this.restore(this.queue)).map(t=>gate.issue(t))
    const first=current&&(queue.find(t=>trackKey(t)===trackKey(current))||gate.issue(current))
    gate.pin([first?.handle,...queue.map(t=>t.handle)])
-   return {queue,current:first,liked:this.likes.map(trackKey),mode:this.state.mode||'list',volume:this.state.volume??.25,
+   return {queue,current:first,recovered:this.invalidPrimary,liked:this.likes.map(trackKey),mode:this.state.mode||'list',volume:this.state.volume??.25,
      theme:this.state.theme||'light',lyric:this.state.lyric||{language:this.prefs.lyricLanguage||'both'},
      position:goodTime(this.state.position),previous:this.legacy().length}
  }

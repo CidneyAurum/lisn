@@ -1,14 +1,14 @@
 'use strict'
 const {app,BrowserWindow,ipcMain,session,protocol,dialog,safeStorage,screen}=require('electron')
-const {Gateway}=require('./gateway.cjs')
+const {Gateway,apiNames}=require('./gateway.cjs')
 const {Vault}=require('./vault.cjs')
 const {formats,parseFile,replaceText}=require('./services.cjs')
 const {createAccount,reason,download}=require('./account.cjs')
 const {displayOptions,findPublicLyrics,overlayManager}=require('./lyrics.cjs')
-const {pathToFileURL}=require('node:url')
+const {documentGuard}=require('./trusted.cjs')
 const fs=require('node:fs'),path=require('node:path')
 const page=path.join(__dirname,'index.html')
-const names=['bc','au','auto']
+const names=[...apiNames,'auto']
 protocol.registerSchemesAsPrivileged([
   {scheme:'lisn-stream',privileges:{standard:true,secure:true,stream:true,supportFetchAPI:true}},
   {scheme:'lisn-art',privileges:{standard:true,secure:true}}
@@ -45,7 +45,8 @@ async function start({hidden=false,events=()=>{},allowTest,root,testing}={}){
     const k=JSON.parse(fs.readFileSync(prefs,'utf8')).selected
     if(names.includes(k))selected=k
   }catch{}
-  const trusted=e=>e.sender===view&&e.senderFrame===view.mainFrame&&e.senderFrame.url===pathToFileURL(page).href
+  const trusted=documentGuard(view,page,require('original-fs').realpathSync.native)
+  let initialized=false,rendererReady=false
   const stage=(e,info)=>{if(trusted(e))overlay.frame(info)}
   ipcMain.on('listen:time',stage)
   function publish(items){return items.map(item=>gate.issue(item))}
@@ -89,8 +90,11 @@ async function start({hidden=false,events=()=>{},allowTest,root,testing}={}){
       if(kind==='resume'){
         const result=await vault.resume(gate)
         result.lyric=displayOptions(result.lyric)
+        initialized=true
         return {...result,selected}
       }
+      if(!initialized)return {error:'notReady'}
+      if(kind==='ready'){rendererReady=true;return {ok:true}}
       if(kind==='save'){
         vault.persist({...opt,lyric:displayOptions(opt.lyric)},gate)
         return {}
@@ -146,9 +150,12 @@ async function start({hidden=false,events=()=>{},allowTest,root,testing}={}){
         try{return await download(await account(),row,dialog,w,parseFile)}
         finally{downloading=false}
       }
-      if(kind==='lookup')return await gate.search(opt.query,selected)
+      if(kind==='lookup')return await gate.search(opt.query,selected,partial=>{
+        if(!view.isDestroyed()&&trusted(e)&&Number.isSafeInteger(opt.id))view.send('listen:batch',{id:opt.id,...partial})
+      })
       if(kind==='artist'&&selected!=='au')return await gate.artist(opt.handle)
-      if(kind==='backup')return await gate.backup(opt.handle)
+      if(kind==='backup')return await gate.backup(opt.handle,opt.current)
+      if(kind==='fragment')return await gate.fragment(opt.ticket,opt.index)
       if(kind==='check')return await gate.check(opt.handle)
       if(kind==='keep'&&Array.isArray(opt.ids)){gate.pin(opt.ids);return {}}
       if(kind==='stop'){gate.stop();return {}}
@@ -160,9 +167,10 @@ async function start({hidden=false,events=()=>{},allowTest,root,testing}={}){
           if(track.platform!=='wy'&&selected!=='auto')throw Error('permission')
           return await gate.tryDevice(opt.handle,!!opt.repair)
         }
-        const destination=opt.alternate?(track.platform==='au'?'bc':'au'):track.platform
+        const destination=opt.alternate?opt.site:track.platform
+        if(opt.alternate&&!apiNames.includes(destination))throw Error('permission')
         if(!['file','wy'].includes(track.platform)&&selected!=='auto'&&destination!==selected&&opt.once!==true)throw Error('mismatch')
-        return await gate.open(opt.handle,!!opt.alternate,!!opt.repair)
+        return await gate.open(opt.handle,!!opt.alternate,!!opt.repair,destination)
       }
     }catch(error){
       return {error:reason(error)||(error.name==='AbortError'?'cancelled':reasons.includes(error.message)?error.message:'unavailable')}
@@ -171,7 +179,7 @@ async function start({hidden=false,events=()=>{},allowTest,root,testing}={}){
   })
   const shutting=()=>{
     overlay.close();lyrics.abort();clearTimeout(vault.timer)
-    try{vault.flush()}catch{}
+    if(rendererReady)try{vault.flush()}catch{}
   }
   w.on('close',shutting)
   w.once('closed',()=>{

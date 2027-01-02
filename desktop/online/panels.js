@@ -204,7 +204,12 @@ async function cloudTracks(entry,query='',n=1,isSearch=false){
 $('cloud').onclick=()=>cloudHome()
 async function start(){
  const data=await call('resume')
- if(!data?.lyric){status('无法读取原配置，已保留原文件',true);return}
+ if(!data?.lyric){
+   $('focus').textContent='重试连接'
+   $('focus').onclick=()=>location.reload()
+   status('启动连接未完成，未写入配置。请点击重试连接。',true)
+   return
+ }
  queue=data.queue||[];liked=new Set(data.liked)
  mode=modes[data.mode]?data.mode:'list'
  lyricSettings=data.lyric
@@ -226,6 +231,9 @@ async function start(){
    $('focus').onclick=()=>$('toggle').click()
    status('已恢复队列，点击播放继续')
  }
+ if(data.recovered)status('已从可用状态恢复，原文件会单独保留。')
+ const boot=await call('ready')
+ if(!boot?.ok){status('窗口连接已中断，请重新启动应用。',true);return}
  ready=true
 }
 void start()

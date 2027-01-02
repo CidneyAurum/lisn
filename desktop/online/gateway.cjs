@@ -7,7 +7,8 @@ const {scopeKey}=require('./vault.cjs')
 const {trustedAudio}=require('./account.cjs')
 const publicFields=t=>({id:t.id,platform:t.platform,artist:t.artist,title:t.title,album:t.album,
   duration:t.duration,hasCover:!!(t.art||t.hasCover),scope:scopeKey(t)})
-const apiNames=['bc','au']
+const {fmaEdge,simplified}=require('./public.cjs')
+const apiNames=['bc','au','sv','fm']
 // Temporary R2 access belongs exclusively to an Audius first-party redirect.
 // No user supplied CDN links, further hops from R2, downloads or credentials.
 function objectEdge(from,to,site){
@@ -88,36 +89,48 @@ class Gateway{
     signal.throwIfAborted()
     return {rows:items.map(t=>this.issue(t))}
   }
-  async search(q,specific='auto'){
+  async search(q,specific='auto',notify){
     this.queryController?.abort()
     const signal=(this.queryController=new AbortController()).signal
     if(typeof q!=='string'||!q.trim())return {rows:[],failed:[]}
     const key=q.trim().slice(0,165)
     const names=specific==='auto'?apiNames:apiNames.filter(k=>k===specific)
-    const results=await Promise.allSettled(names.map(k=>this.sources[k](key,signal)))
-    if(signal.aborted)return {error:'cancelled'}
-    const order=t=>norm(t.title)===norm(key)?3:[norm(t.artist+t.title),norm(t.title+t.artist)].includes(norm(key))?4:0
-    const seen=new Set()
-    const merged=results.flatMap(r=>r.value||[]).filter(t=>{
-       const id=t.platform+':'+t.id
-       if(seen.has(id))return false
-       seen.add(id)
-       return true
-    }).sort((a,b)=>order(b)-order(a))
-    const failed=names.filter((_,n)=>results[n].status==='rejected')
-    const queryWords=key.toLowerCase().normalize('NFKC').match(/[\p{L}\p{N}]+/gu)||[]
-    const relevant=merged.filter(t=>{
-      if(order(t))return true
-      const field=(t.title+' '+t.artist+' '+t.album).normalize('NFKC').toLowerCase()
-      const parts=field.match(/[\p{L}\p{N}]+/gu)||[]
-      return queryWords.length>0&&queryWords.every(w=>{
-        const i=parts.findIndex(part=>/^[a-z0-9]+$/.test(w)?part===w:part.includes(w))
-        if(i===-1)return false
-        parts.splice(i,1)
-        return true
-      })
+    const toText=s=>simplified(String(s||'').normalize('NFKC').toLowerCase())
+    const query=norm(toText(key))
+    const queryWords=toText(key).match(/[\p{L}\p{N}]+/gu)||[]
+    const ranked=new Map(),failed=[]
+    let done=0
+    const snapshot=()=>({
+      rows:[...ranked.values()].sort((a,b)=>b.score-a.score||a.order-b.order).map(t=>t.row),
+      failed:[...failed],pending:names.length-done
     })
-    return {rows:relevant.map(r=>this.issue(r)),failed}
+    const score=t=>{
+      const title=toText(t.title),artist=toText(t.artist)
+      if([norm(artist+title),norm(title+artist)].includes(query))return 5
+      if(norm(title)===query)return 4
+      if(norm(artist)===query)return 3
+      const terms=(title+' '+artist+' '+toText(t.album)).match(/[\p{L}\p{N}]+/gu)||[]
+      for(const word of queryWords){
+        const pos=terms.findIndex(part=>/^[a-z0-9]+$/.test(word)?part===word:part.includes(word))
+        if(pos===-1)return 0
+        terms.splice(pos,1)
+      }
+      return queryWords.length?1:0
+    }
+    await Promise.all(names.map(async (k,order)=>{
+      try{
+        const batch=await this.sources[k](key,signal)
+        if(signal.aborted)return
+        for(const t of batch){
+          const id=t.platform+':'+t.id
+          const weight=score(t)
+          if(weight&&!ranked.has(id))ranked.set(id,{row:this.issue(t),score:weight,order})
+        }
+      }catch{failed.push(k)}
+      done++
+      if(!signal.aborted&&notify&&done<names.length&&ranked.size)notify(snapshot())
+    }))
+    return signal.aborted?{error:'cancelled'}:snapshot()
   }
   async check(handle){
     const row=this.records.get(handle)
@@ -133,16 +146,26 @@ class Gateway{
     if(this.details.size>24)this.details.delete(this.details.keys().next().value)
     return {...publicFields(row),handle}
   }
-  async backup(handle){
+  async backup(handle,current){
     const row=this.records.get(handle)
     if(!row||!row.duration||!apiNames.includes(row.platform))throw Error('missing')
     const signal=this.controller.signal
-    const result=await this.sources.match(row,row.platform==='bc'?'au':'bc',signal)
+    const from=apiNames.includes(current)?current:row.platform
+    const order=apiNames.filter(k=>k!==from).sort((a,b)=>Number(b===row.platform)-Number(a===row.platform))
+    const matches=await Promise.allSettled(order.map(async key=>{
+      if(key===row.platform)return {item:row,media:await this.sources.detail(row,signal)}
+      return this.sources.match(row,key,signal)
+    }))
     signal.throwIfAborted()
-    if(!result)throw Error('mismatch')
-    this.matches.clear()
-    this.matches.set(handle,{result,until:Date.now()+15000})
-    return {matched:true}
+    for(let i=0;i<order.length;i++){
+      const result=matches[i].value
+      if(!result)continue
+      this.matches.clear()
+      if(order[i]===row.platform)this.details.set(handle,{info:result.media,until:Date.now()+15000})
+      else this.matches.set(handle,{result,until:Date.now()+15000})
+      return {matched:true,site:order[i]}
+    }
+    throw Error('mismatch')
   }
   async tryDevice(handle,repair=false){
     const row=this.records.get(handle)
@@ -157,7 +180,7 @@ class Gateway{
     this.media.set(url,{...value,key:'file'})
     return {url,track:{...publicFields(local),handle},epoch:this.session,repairable:value.repairable,missing:value.missingMs}
   }
-  async open(handle,alternate=false,repair=false){
+  async open(handle,alternate=false,repair=false,site){
     const row=this.records.get(handle)
     if(!row)throw Error('stale')
     if(!apiNames.includes(row.platform)){
@@ -173,7 +196,8 @@ class Gateway{
     this.stop()
     const signal=this.controller.signal
     let issued=null,error='unavailable'
-    const key=alternate?(row.platform==='au'?'bc':'au'):row.platform
+    const key=alternate?(site||(row.platform==='au'?'bc':'au')):row.platform
+    if(!apiNames.includes(key)||alternate&&key===row.platform)throw Error('permission')
     try{
       if(key===row.platform){
         const prior=this.details.get(handle)
@@ -185,7 +209,7 @@ class Gateway{
         if(!row.duration)throw Error('missing')
         const match=this.matches.get(handle)
         this.matches.delete(handle)
-        issued=match?.until>Date.now()?match.result:await this.sources.match(row,key,signal)
+        issued=match?.until>Date.now()&&match.result.item.platform===key?match.result:await this.sources.match(row,key,signal)
         if(!issued)throw Error('mismatch')
       }
     }catch(e){error=e.message}
@@ -196,11 +220,20 @@ class Gateway{
     if(key!==row.platform&&!exactRows(row,[item]).length)throw Error('mismatch')
     const url=marker+randomUUID()
     this.media.set(url,{...media,key})
-    return {url,track:{...publicFields(item),handle},epoch:this.session}
+    return {url,track:{...publicFields(item),handle},epoch:this.session,segmented:key==='sv'}
+  }
+  async fragment(ticket,index){
+    const token=this.media.get(ticket)
+    if(!token||token.key!=='sv')throw Error('stale')
+    const {signal}=this.controller
+    const value=await this.sources.fragment(token,index,signal)
+    signal.throwIfAborted()
+    if(index===0)this.trace({phase:'segments',key:'sv',count:token.parts.length,bytes:value.byteLength})
+    return value
   }
   async stream(req){
     const token=this.media.get(req.url)
-    if(!token||!['HEAD','GET'].includes(req.method))return new Response(null,{status:404})
+    if(!token||token.key==='sv'||!['HEAD','GET'].includes(req.method))return new Response(null,{status:404})
     if(token.key==='file'){
       try{return token.read(req)}catch{return new Response(null,{status:410})}
     }
@@ -226,7 +259,8 @@ class Gateway{
           await res.body?.cancel()
           const location=res.headers.get('location')
           if(edge||!location)throw Error('redirect')
-          edge=objectEdge(href,new URL(location,href).href,token.key)
+          const redirect=new URL(location,href).href
+          edge=token.key==='fm'?safe(href,'fm')&&fmaEdge(redirect):objectEdge(href,redirect,token.key)
           href=new URL(location,href).href
           this.trace({phase:'redirect',key:token.key,status:res.status,allowed:edge||trusted(href)})
           continue
@@ -249,4 +283,4 @@ class Gateway{
     return new Response(null,{status:502})
   }
 }
-module.exports={Gateway,objectEdge}
+module.exports={Gateway,objectEdge,apiNames}

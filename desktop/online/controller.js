@@ -1,6 +1,6 @@
 'use strict'
 // The coordinator holds opaque media handles. A failure never advances the queue.
-function createTransport(core,call,observe,deviceFallback=false){
+function createTransport(core,call,observe,deviceFallback=false,platforms=['bc','au']){
   let state='idle',generation=0,active=null,volume=.25
   let decoder=null,position=0,origin='',session=null,lastAttempt='',lastRefusal=''
   const update=(type,rest={})=>observe({type,...rest})
@@ -20,27 +20,28 @@ function createTransport(core,call,observe,deviceFallback=false){
     position=start
     const special=['file','wy'].includes(row.platform)
     if(special){choice=row.platform;once=false}
-    const other=row.platform==='bc'?'au':'bc'
-    const initial=once?(prior===other?row.platform:other):(choice==='auto'?row.platform:choice)
+    const others=platforms.filter(k=>k!==row.platform)
+    const initial=once?(platforms.includes(choice)&&choice!==prior?choice:prior===row.platform?others[0]:row.platform):(choice==='auto'?row.platform:choice)
+    const alternatives=choice==='auto'&&!once&&!special?others.slice():[]
     origin=''
     let failed=false,attemptedDevice=false
     const attempt=async(key,canRetry,at,repair=false,previous=null)=>{
       if(own!==generation)return
       const target=key!==row.platform
       const device=target&&key==='file'
-      const next=key===row.platform?other:row.platform
+      const next=alternatives.shift()
       lastAttempt=key
       state='resolving'
       update('lookup',{key,target,at})
-      const response=await call('open',{handle:row.handle,alternate:target&&!device,once,repair,device})
+      const response=await call('open',{handle:row.handle,site:key,alternate:target&&!device,once,repair,device})
       if(own!==generation)return
       const reject=async reason=>{
         if(own!==generation||failed)return
         lastRefusal=reason
         update('refused',{reason,key})
         if(key==='file'&&response?.repairable&&reason==='decode'&&!repair)return attempt(key,false,position,true,previous)
-        if(canRetry&&!['permission','stale','output','cancelled'].includes(reason)&&row.duration>0){
-          return attempt(next,false,position)
+        if(canRetry&&next&&!['permission','stale','output','cancelled'].includes(reason)&&row.duration>0){
+          return attempt(next,alternatives.length>0,position)
         }
         if(deviceFallback&&!attemptedDevice&&!once&&row.platform!=='file'&&(choice==='auto'||row.platform==='wy')&&row.duration>0&&
            !['cancelled','output','stale','permission','login','noDownload'].includes(reason)){
@@ -59,13 +60,13 @@ function createTransport(core,call,observe,deviceFallback=false){
           (row.duration>0&&!core.durationOk(row.duration,track.duration)))return reject('length')
       row.duration||=track.duration
       if(target&&!core.exactRows(row,[track]).length)return reject('mismatch')
-      update('matched',{key,seconds:track.duration})
+      update('matched',{key,seconds:track.duration,newArt:!target&&track.hasCover&&!row.hasCover})
       const provider={key,backend:key,enabled:true,authorized:true,local:key==='file',
         allows:url=>url===response.url,resolve:async()=>({url:response.url})}
       let reason='unavailable'
       const engine=new core.Player({
         volume,budget:12900,
-        probe:(url,signal)=>core.probeAudio(url,signal,9000),
+        probe:(url,signal)=>response.segmented?probeSegments(url,signal,10000,call):core.probeAudio(url,signal,9000),
         observe:event=>{
           if(own!==generation||decoder!==engine)return
           if(event.type==='rejected')reason=event.reason

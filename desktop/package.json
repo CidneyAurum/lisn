@@ -1,6 +1,6 @@
 {
   "name": "lisn-desktop",
-  "version": "2.0.0-beta.1",
+  "version": "2.0.0-beta.2",
   "license": "AGPL-3.0-only",
   "private": true,
   "type": "module",
@@ -10,6 +10,8 @@
     "pack": "npm run build && node package.mjs"
   },
   "devDependencies": {
-    "esbuild": "0.28.2"
+    "esbuild": "0.28.2",
+    "hls.js": "1.7.5",
+    "opencc-js": "1.4.2"
   }
 }

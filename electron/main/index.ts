@@ -191,7 +191,7 @@ app.whenReady().then(async () => {
   const downloads = new DownloadManager(registry, settings, broadcast)
   const playlists = new PlaylistStore(path.join(userData, 'playlists.json'))
 
-  registerOfficialPages(() => win)
+  registerOfficialPages(() => win,registry)
   registerIpc({
     getWin: () => win, log: diagLog,
     registry, lx, mf, settings, downloads, mediaServer,

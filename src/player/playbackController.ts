@@ -29,7 +29,7 @@ type State = PlayerState & {
   rememberPlay: (song: Song) => void
   playNext: () => void
 }
-type Item = StreamTicket & { local?: boolean }
+type Item = StreamTicket & { local?: boolean; repaired?:boolean }
 const isLocal = (song: Song) => song.key.startsWith('local:')
 const interrupted = () => new DOMException('已取消', 'AbortError')
 
@@ -89,6 +89,10 @@ export class PlaybackController {
   private troubleAt: number | null = null
   private stable = 0
   private reported = false
+  private remembered = false
+  private recoveredUrl?:string
+  private autoForTrack: string | null = null
+  private currentPin(){return this.autoForTrack?null:this.read().pinnedSourceId}
   private intentionalUntil = 0
   private requestId = ''
   private started = 0
@@ -164,6 +168,12 @@ export class PlaybackController {
       quality: route.quality, platform: route.platform, status, kind, resourceId:route.resourceId })
   }
 
+  private rememberCurrent():void{
+    const current=this.read().current
+    const ms=this.active?.expectedMs
+    if(current)this.read().rememberPlay(ms && !current.durationMs?{...current,durationMs:ms}:current)
+  }
+
   private progress(): void {
     if (!this.ownsAudio() || this.read().loading || this.audio.paused) return
     const pos = this.audio.currentTime
@@ -175,20 +185,25 @@ export class PlaybackController {
     if (this.audio.seeking || delta <= 0 || delta > 2) { this.stable = 0; return }
     this.stable += delta
     if (Date.now() - this.positionSavedAt > 10_000) this.savePosition()
-    if (!this.reported && this.stable >= 1 && this.troubleAt === null) {
-      this.reported = true
-      const current = this.read().current
-      if (current) this.read().rememberPlay(current)
-      this.report('playing')
+    if (!this.remembered && this.stable >= 1 && this.troubleAt === null) {
+      this.remembered=true
+      this.rememberCurrent()
       this.trace('progress')
+    }
+    // 最近播放和来源健康度各自计量，首秒解码不计作来源成功。
+    const expected=this.active?.expectedMs??this.read().current?.durationMs
+    const successAfter=expected && expected>0 ? Math.min(15,expected*0.8/1000) : 15
+    if(!this.reported && this.stable>=successAfter && this.troubleAt===null){
+      this.reported=true
+      this.report('playing')
+      this.trace('sustained seconds='+this.stable.toFixed(1))
     }
     if (this.stable >= STABLE_SECONDS && (this.troubleAt === null || pos > this.troubleAt)) {
       if (this.troubleAt !== null) {
         this.trace('recovered position=' + pos.toFixed(1))
         if (!this.reported) {
           this.report('playing')
-          const current = this.read().current
-          if (current) this.read().rememberPlay(current)
+          this.rememberCurrent()
         }
       }
       this.reported = true
@@ -221,7 +236,9 @@ export class PlaybackController {
     return signal
   }
 
-  async play(song: Song, position = 0): Promise<void> {
+  async play(song: Song, position = 0, autoForTrack:string|null=null): Promise<void> {
+    this.releaseDecoded()
+    this.autoForTrack=autoForTrack
     const signal = this.begin()
     this.loadedKey = null
     this.active = null
@@ -243,11 +260,11 @@ export class PlaybackController {
     const abort = () => window.glass.cancelResolve?.(id)
     signal.addEventListener('abort', abort, { once: true })
     try {
-      return await guarded(window.glass.resolve(song, state.quality, state.pinnedSourceId, {
+      return await guarded(window.glass.resolve(song, state.quality, this.currentPin(), {
         // 旧版可能在剩下不到 200ms 时才开始读媒体。为首包与解码留出时间。
         requestId: id, remainingMs: Math.max(1, left - Math.min(2300, Math.floor(left / 3))), exclude: [...this.failedRoutes],
         resources: [...this.failedFiles, ...(alternateFor?.resourceId ? [alternateFor.resourceId] : [])],
-        excludeProviders: [...this.noticeProviders, ...this.slowProviders, ...(alternateFor ? [failureScope(alternateFor)] : [])],
+        excludeProviders: [...this.autoForTrack?[this.autoForTrack]:[], ...this.noticeProviders, ...this.slowProviders, ...(alternateFor ? [failureScope(alternateFor)] : [])],
         standby: !!alternateFor,
         preferReliable: state.settings?.reliablePlayback !== false
       }), signal, left)
@@ -261,7 +278,7 @@ export class PlaybackController {
 
   /** 在首包迟到时只预备同曲的另一个地址，不并行下载两条音频。 */
   private reserve(song: Song, item: Item, signal: AbortSignal) {
-    if (item.local || !item.hasAlternative || this.read().pinnedSourceId ||
+    if (item.local || !item.hasAlternative || this.currentPin() ||
       this.read().settings?.reliablePlayback === false || this.opens >= MAX_OPENS) return
     const cancellation = new AbortController()
     const abort = () => cancellation.abort()
@@ -270,7 +287,9 @@ export class PlaybackController {
     const timer = setTimeout(() => {
       if (!this.latest.isCurrent(signal) || this.budgetEnd - Date.now() < 850) return
       this.trace('standby-start')
-      pending = this.resolve(song, cancellation.signal, item).catch(() => null)
+      const verified=item.expectedMs && !song.durationMs?{...song,durationMs:item.expectedMs}:song
+      pending = this.resolve(verified, cancellation.signal, item).then(backup=>
+        verified===song?backup:{...backup,expectedMs:verified.durationMs}).catch(() => null)
     }, 650)
     return {
       take: () => pending && guarded(pending, cancellation.signal,
@@ -289,21 +308,31 @@ export class PlaybackController {
     this.trace('open=' + this.opens + ' provider=' + field(item.providerId) + ' platform=' + field(item.platform) +
       ' quality=' + field(item.quality) + ' resumedAt=' + this.resumeAt.toFixed(1))
     this.reported = false
+    this.remembered = false
     this.stable = 0
     a.loop = this.read().playMode === 'one'
     const position = this.resumeAt
     // 先加载元数据再请求出声。不能等到 playing 或 timeupdate 才识别语音提示。
     const windowMs = item.hasAlternative ? Math.min(4200, Math.max(1500, limit() - 2200)) : 5200
-    const metadata = !item.local || position > 0 ? waitForMetadata(a, signal, Math.min(windowMs, limit())) : null
+    const expectedMs=item.expectedMs??song.durationMs
+    const metadata = !item.local || position > 0 ? waitForMetadata(a, signal, Math.min(windowMs, limit()),
+      !item.local && (expectedMs??0)>=30_000) : null
     a.src = item.streamUrl
     if (metadata) {
       const ready = await metadata
       if (!this.latest.isCurrent(signal)) throw interrupted()
       if (!ready && !a.error) throw new MediaFailure('timeout')
       if (a.error) throw new MediaFailure(a.error.code === 2 ? 'network' : 'format')
-      if (!item.local && implausibleDuration(song.durationMs, a.duration * 1000)) {
-        this.trace('rejected-duration expectedMs=' + song.durationMs + ' actualMs=' + Math.round(a.duration * 1000))
+      if (!item.local && implausibleDuration(expectedMs, a.duration * 1000)) {
+        this.trace('rejected-duration expectedMs=' + expectedMs + ' actualMs=' + Math.round(a.duration * 1000))
         throw new MediaFailure('notice')
+      }
+      if(!item.local){
+        if(window.glass.streamFormat){
+          item.format=await guarded(window.glass.streamFormat(item.streamUrl),signal,Math.min(500,limit())).catch(()=>undefined)
+          if(!this.latest.isCurrent(signal))throw interrupted()
+        }
+        this.trace('verified expectedMs='+(expectedMs??'?')+' actualMs='+Math.round(a.duration*1000)+' type='+field(item.format??'unknown'))
       }
       if (position > 0) {
         try { a.currentTime = Number.isFinite(a.duration) ? Math.min(position, Math.max(0, a.duration - 0.1)) : position }
@@ -318,14 +347,51 @@ export class PlaybackController {
     this.lastProgress = Date.now()
     const { providerId, platform, quality, note, crossPlatform } = item
     this.write({ playing: true, loading: false, stage: 'playing', streamUrl: item.streamUrl, error: null,
-      playbackError: null, resolveInfo: item.local ? null : { providerId, platform, quality, note, crossPlatform } })
+      playbackError: null, resolveInfo: item.local ? null : { providerId, platform, quality, note, crossPlatform,format:item.format,expectedMs } })
     this.trace('started position=' + this.lastPos.toFixed(1))
-    if (item.crossPlatform) this.read().showToast('已匹配同曲的其他平台版本')
+    if (item.crossPlatform && !item.repaired) this.read().showToast(item.note || '已匹配同曲的其他平台版本')
+  }
+
+  private releaseDecoded(){
+    if(!this.recoveredUrl)return
+    window.glass.releaseLocal?.(this.recoveredUrl)
+    this.recoveredUrl=undefined
+  }
+
+  /** Only the current authorized local stream can be re-decoded. Pause or a new selection cancels it. */
+  private async tryLocalRecovery(song:Song,item:Item,signal:AbortSignal):Promise<boolean>{
+    if (!window.glass.recoverLocal || item.repaired ||
+       !(item.local || item.providerId==='library:local') || this.read().settings?.reliablePlayback===false)return false
+    this.write({loading:true,playing:false,stage:'recovering'})
+    const cancel=()=>window.glass.releaseLocal?.(item.streamUrl)
+    signal.addEventListener('abort',cancel,{once:true})
+    let ok=false
+    try{
+      const result=await guarded(window.glass.recoverLocal(item.streamUrl),signal,Math.min(6800,Math.max(1,this.budgetEnd-Date.now())))
+      if(!this.latest.isCurrent(signal))return true
+      if(!result)return false
+      this.recoveredUrl=result.streamUrl
+      this.trace('local-recovery missingMs='+result.missingMs+' resume='+this.resumeAt.toFixed(1))
+      await this.load(song,{...item,streamUrl:result.streamUrl,format:'PCM',hasAlternative:false,repaired:true},signal)
+      if(!this.latest.isCurrent(signal))return true
+      ok=true
+      this.read().showToast(result.missingMs>0?'本地文件有损坏，已静音跳过 '+(result.missingMs/1000).toFixed(2)+' 秒，原文件未改动':'已使用本地备用解码器继续播放')
+      return true
+    }catch{
+      return !this.latest.isCurrent(signal)
+    }finally{
+      signal.removeEventListener('abort',cancel)
+      if(!ok) {
+        cancel()
+        if(this.latest.isCurrent(signal))this.recoveredUrl=undefined
+      }
+    }
   }
 
   private rejectItem(kind: FailureKind): void {
+    this.releaseDecoded()
     const item = this.active
-    this.lastFailure = kind
+    this.lastFailure = kind==='format' && item?.providerId==='library:local'?'local':kind
     this.trace('failed reason=' + kind + ' position=' + this.resumeAt.toFixed(1))
     if (item && !item.local) {
       if (kind === 'notice') this.noticeProviders.add(failureScope(item))
@@ -348,6 +414,7 @@ export class PlaybackController {
     if (this.active?.providerId!==provider && state.resolveInfo?.providerId!==provider &&
       !state.current?.origins?.some(o=>o.providerId===provider)) return
     this.pause()
+    this.releaseDecoded()
     this.active=null
     this.loadedKey=null
     this.reload=true
@@ -361,9 +428,10 @@ export class PlaybackController {
     this.reload = true
     this.markLoad()
     this.audio.pause()
-    const blocked = kind !== 'account' && !isLocal(song) && !!this.read().pinnedSourceId
+    const blocked = kind !== 'account' && !isLocal(song) && !!this.currentPin()
     const reason = this.noticeProviders.size && kind !== 'device' ? 'notice' :
       blocked ? 'locked' : isLocal(song) ? 'local' : kind
+    this.releaseDecoded()
     this.write({ playing: false, loading: false, stage: 'failed', manualBlocked: blocked ? song : null,
       playbackError: reason, error: (reason==='account' &&
         [...Object.values(catalogIssues),...Object.values(neteaseMessages)].find(m=>String(error).includes(m))) || failureLabel[reason] })
@@ -385,7 +453,7 @@ export class PlaybackController {
       } catch (e) {
         if (!this.latest.isCurrent(signal)) return
         const kind = classify(e, isLocal(song))
-        this.finish(song, kind === 'source' ? this.lastFailure ?? kind : kind, e)
+        this.finish(song, this.lastFailure==='local'?'local':kind === 'source' ? this.lastFailure ?? kind : kind, e)
         return
       }
       if (!this.latest.isCurrent(signal)) return
@@ -401,6 +469,8 @@ export class PlaybackController {
       } catch (e) {
         if (!this.latest.isCurrent(signal)) return
         let kind = classify(e, isLocal(song))
+        if(kind==='format' && await this.tryLocalRecovery(song,item,signal))return
+        if(!this.latest.isCurrent(signal))return
         if (kind === 'device' || item.local) { this.finish(song, kind); return }
         if (window.glass.streamFailure && (kind === 'format' || kind === 'network' || kind === 'timeout')) {
           kind = await window.glass.streamFailure(item.streamUrl).catch(() => undefined) ?? kind
@@ -433,6 +503,8 @@ export class PlaybackController {
     if (this.budgetEnd === 0 || this.troubleAt === null) this.budgetEnd = Date.now() + PLAYBACK_BUDGET_MS
     this.resumeAt = Math.max(0, this.lastPos, this.audio.currentTime || 0)
     this.troubleAt = Math.max(this.troubleAt ?? 0, this.resumeAt)
+    if(kind==='format' && this.active && await this.tryLocalRecovery(song,this.active,signal))return
+    if(!this.latest.isCurrent(signal))return
     this.rejectItem(kind)
     if (isLocal(song) || this.read().settings?.reliablePlayback === false) { this.finish(song, kind); return }
     await this.open(song, signal)
@@ -475,12 +547,12 @@ export class PlaybackController {
     const current = this.read().current
     if (!current || isLocal(current)) return
     if (!this.read().loading && this.loadedKey === current.key) this.resumeAt = this.audio.currentTime || 0
-    if (this.wantsPlay) void this.play(current, this.resumeAt)
+    if (this.wantsPlay) void this.play(current, this.resumeAt,this.autoForTrack)
     else this.reload = true
   }
 
-  retry(): void {
+  retry(once=false): void {
     const current = this.read().current
-    if (current) void this.play(current, this.resumeAt)
+    if (current) void this.play(current, this.resumeAt, once ? this.read().pinnedSourceId : null)
   }
 }

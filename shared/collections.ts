@@ -11,8 +11,9 @@ export type LibraryConnection = {
   secret:string
   remember:boolean
   match:boolean
+  matchAccount?:boolean
 }
-export type NavStatus = {connected:false} | {connected:true; host:string; saved:boolean; match:boolean; checked:boolean}
+export type NavStatus = {connected:false} | {connected:true; host:string; saved:boolean; match:boolean; matchAccount?:boolean; checked:boolean}
 export type NavList = {id:string;name:string;count:number}
 export type CollectionAPI = {
   onRevoke(cb:(id:string)=>void):()=>void

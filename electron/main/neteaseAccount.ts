@@ -15,9 +15,13 @@ export type AccountTransport = (name:MusicOperation, data:Record<string,unknown>
 export type GrantStore = { load():Grant|undefined; save(data:Grant):boolean; clear():void }
 type Failure = keyof typeof neteaseMessages
 export class AccountError extends Error {
-  constructor(readonly reason:Failure) { super(neteaseMessages[reason]); this.name='AccountError' }
+  constructor(readonly reason:Failure, readonly serviceCode?:number) { super(neteaseMessages[reason]); this.name='AccountError' }
 }
 const decimal=(id:unknown)=>/^[1-9]\d{0,18}$/.test(String(id)) ? String(id) : ''
+function refusal(code:number,download=false) {
+  if(code===-460)throw new AccountError(download?'rejectedDownload':'rejected',code)
+  if([429,509].includes(code))throw new AccountError('busy',code)
+}
 const text=(s:unknown,limit=180)=>typeof s==='string'?s.trim().slice(0,limit):''
 const pageOf=(p:number)=>Number.isInteger(p)&&p>0&&p<=500?p:1
 const sessionFields = new Set(['MUSIC_U','__csrf','NMTID','WNMCID','MUSIC_A','_ntes_nuid','_ntes_nnid','MUSIC_R_T','deviceId'])
@@ -59,6 +63,7 @@ export function grantedAudio(body:any,id:string,op:'play'|'download') {
   const info=Array.isArray(body?.data)?body.data.find((v:any)=>String(v?.id)===id):body?.data
   if (!info || String(info.id)!==id)throw new AccountError('mismatch')
   const code=Number(info.code??body.code)
+  refusal(code,op==='download')
   if (code===301||code===401)throw new AccountError('login')
   if (code!==200 || info.canPlay===false || (op==='download' && info.canDownload===false))throw new AccountError('forbidden')
   if (info.freeTrialInfo || info.trialInfo || info.isTrial === true || info.trial === true)throw new AccountError('preview')
@@ -149,6 +154,8 @@ export class NeteaseAccount {
       // 上游将 301/403 等业务状态作为拒绝的 Promise 返回。只提取数字状态。
       const failure = error as {status?:number;body?:{code?:number}} | null
       const status=Number(failure?.body?.code ?? failure?.status)
+      // 上游会将 HTTP 200 中的负业务码作为拒绝返回，不能按网络断开处理。
+      refusal(status,name==='song_download_url_v1')
       if (!Number.isInteger(status) || status<300 || status>599) throw new AccountError('offline')
       r={status,body:{code:status}}
     }
@@ -159,9 +166,9 @@ export class NeteaseAccount {
       if (grant && this.grant===grant) this.invalidate()
       throw new AccountError('login')
     }
-    if([429,509].includes(code))throw new AccountError('busy')
-    if([403,451].includes(code))throw new AccountError('forbidden')
-    if(code!==200 && !(name==='login_qr_check' && code>=800 && code<=803))throw new AccountError('offline')
+    refusal(code,name==='song_download_url_v1')
+    if([403,451].includes(code))throw new AccountError('forbidden',code)
+    if(code!==200 && !(name==='login_qr_check' && code>=800 && code<=803))throw new AccountError('offline',Number.isInteger(code)?code:undefined)
     return r
   }
   private invalidate(){

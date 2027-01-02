@@ -15,13 +15,17 @@
 .deck-info .like-button svg{height:21px;width:21px}
 .deck-source{min-height:20px;display:flex;margin:1px 0 3px}
 .playback-status{gap:6px;font-size:11px;color:var(--accent);flex-wrap:wrap}
-.playback-error{gap:4px;flex-wrap:wrap;font-size:12px;line-height:1.6;color:var(--danger);margin-top:6px;max-height:102px;overflow:auto}
+.playback-error{display:grid;grid-template-columns:16px minmax(0,1fr);align-items:start;gap:6px;font-size:12px;line-height:1.5;color:var(--danger);margin-top:6px}
+.playback-error>svg{width:16px;height:16px;margin-top:1px}
+.playback-error>div{grid-column:1/-1}
+.deck:has(.playback-error) .to-stage{width:min(64%,22vh)}
+.deck:has(.playback-error) .deck-source{flex-shrink:0}
 .playback-error>div{flex-wrap:wrap;gap:4px}
 .playback-error .mini-btn{font-size:11px;height:23px;padding:0 8px}
 .playback-error .icon-btn{width:21px;height:21px}
 .playback-error .icon-btn svg{width:12px;height:12px}
 .timeline{gap:9px;width:100%;margin:10px 0 6px;font:11px/20px 'Consolas',monospace;color:var(--muted);flex:none}
-.timeline>span{min-width:30px;text-align:center}
+.timeline>span{min-width:30px;text-align:center;white-space:nowrap;flex-shrink:0}
 input[type=range]{appearance:none;height:4px;cursor:pointer;border-radius:10px;flex:1;margin:0;padding:0;background:linear-gradient(90deg,var(--accent) var(--fill,50%),#aaa2b842 var(--fill,50%))}
 input[type=range]::-webkit-slider-thumb{appearance:none;width:11px;height:11px;background:var(--accent);border-radius:50%;transition:transform .16s}
 input[type=range]:disabled{--fill:0%!important;cursor:default}

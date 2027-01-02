@@ -70,7 +70,15 @@ export function registerIpc(deps: IpcDeps): void {
   ipcMain.handle('search:aggregate', (_e, keyword: string, page?: number) =>
     registry.search(String(keyword ?? '').trim(), Math.max(1, Number(page) || 1)))
   const resolving = new Map<string, AbortController>()
-  ipcMain.handle('media:failure', (_event, streamUrl: string) => mediaServer.failureFor(streamUrl))
+  ipcMain.handle('media:failure', (event, streamUrl: string) => {trusted(event);return mediaServer.failureFor(streamUrl)})
+  ipcMain.handle('media:local-recover',async(event,url:string)=>{
+    trusted(event)
+    try{return await mediaServer.recoverLocal(url,path=>library.resolve(path))}catch{return undefined}
+  })
+  ipcMain.on('media:local-release',(event,url:string)=>{
+    if(event.sender===deps.getWin()?.webContents && typeof url==='string')mediaServer.dropRecovery(url)
+  })
+  ipcMain.handle('media:format', (event,streamUrl: string)=>{trusted(event);return mediaServer.formatFor(streamUrl)})
   ipcMain.on('media:cancel', (event, id: string) => {
     if (event.sender === deps.getWin()?.webContents) resolving.get(id)?.abort()
   })
@@ -89,6 +97,8 @@ export function registerIpc(deps: IpcDeps): void {
     try {
       const { url, localFile, ...route } = await registry.resolveUrl(payload.song, payload.quality, {
         ...payload.options, download:false, pinnedProviderId: payload.pinnedProviderId, signal: controller.signal,
+        onAccountIssue:(reason,code,fallback)=>deps.log?.('[account] reason='+reason+' code='+(code??'unknown')+
+          ' mode='+(payload.pinnedProviderId?'manual':'auto')+' allowAlternative='+fallback),
         onAttempt: a => {
           const label = (v: string) => String(v).replace(/[^a-zA-Z0-9:_-]/g,'').slice(0,50)
           deps.log?.('[route] provider=' + label(a.provider) + ' platform=' + label(a.platform) +
@@ -98,8 +108,10 @@ export function registerIpc(deps: IpcDeps): void {
       })
       controller.signal.throwIfAborted()
       if(localFile)return {...route,streamUrl:mediaServer.localUrlFor(library.resolve(localFile))}
+      if(!payload.options?.standby)deps.log?.('[selection] mode='+(payload.pinnedProviderId?'manual':'auto')+
+        ' expectedMs='+(route.expectedMs??payload.song.durationMs??'?')+' durationLookup='+!!route.expectedMs)
       return { ...route, streamUrl: mediaServer.streamUrlFor(url, {
-        requestId: id, providerId: route.providerId, quality: route.quality, expectedMs: payload.song.durationMs,
+        requestId: id, providerId: route.providerId, platform:route.platform, quality: route.quality, expectedMs: route.expectedMs??payload.song.durationMs,
         hasAlternative: route.hasAlternative
       }) }
     } catch (error) {

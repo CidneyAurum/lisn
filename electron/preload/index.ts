@@ -57,6 +57,9 @@ const api = {
       return ()=>ipcRenderer.removeListener('ncm:state-changed',listener)
     }
   },
+  cloudMusicInstalled: () => ipcRenderer.invoke('official:desktop-available'),
+  cloudMusicMatch: (song:unknown)=>ipcRenderer.invoke('official:desktop-match',song),
+  cloudMusicPlay: (id:string)=>ipcRenderer.invoke('official:desktop-play',id),
   openOfficial: (target: unknown) => ipcRenderer.invoke('official:open', target),
   onOfficialAudio: (cb: () => void) => {
     const listener = () => cb()
@@ -68,6 +71,9 @@ const api = {
   resolve: (song: unknown, quality: string, pinnedProviderId?: string | null, options?: unknown) =>
     ipcRenderer.invoke('media:resolve', { song, quality, pinnedProviderId, options }),
   cancelResolve: (id: string) => ipcRenderer.send('media:cancel', id),
+  recoverLocal: (url:string)=>ipcRenderer.invoke('media:local-recover',url),
+  releaseLocal: (url:string)=>ipcRenderer.send('media:local-release',url),
+  streamFormat: (url:string) => ipcRenderer.invoke('media:format',url),
   streamFailure: (url: string) => ipcRenderer.invoke('media:failure', url),
   playbackReport: (report: unknown) => ipcRenderer.send('media:report', report),
   pic: (song: unknown) => ipcRenderer.invoke('media:pic', song),

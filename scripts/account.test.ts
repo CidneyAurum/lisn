@@ -239,3 +239,66 @@ test('网易云按歌单编号顺序排回分页，缺失条目单独统计，�
   assert.equal((await api.collection('liked',1)).songs.length,2)
   assert.equal((await api.collection('cloud',1)).songs[0].key,'netease:534')
 })
+
+test('网易云 HTTP 200 内嵌 -460 或封装为 400 的拒绝均保留账号，也保留原始服务码',async()=>{
+  for(const shape of ['returned','rejected','song']){
+    const service=new NeteaseAccount(async name=>{
+      if(name==='login_status')return access()
+      const body={code:-460}
+      if(shape==='rejected')throw {status:400,body}
+      if(shape==='song')return ok({data:[{id:12345,...body}]})
+      return {status:200,body}
+    },box(web))
+    await assert.rejects(service.media(track.origins[0],'flac','play'),
+      e=>e instanceof AccountError && e.serviceCode===-460 && e.reason==='rejected' && e.message.includes('-460'))
+    await assert.rejects(service.media(track.origins[0],'flac','download'),/下载请求（-460）/)
+    assert.equal(service.state().connected,true)
+  }
+})
+
+test('公开条目遇到网易云临时拒绝可用明确的独立同版来源，手动锁定和私人歌单受隔离',async()=>{
+  const diagnostics:unknown[]=[]
+  let accountRequests=0
+  let secondary=0
+  const service=new NeteaseAccount(async name=>{
+    if(name==='login_status')return access()
+    accountRequests++
+    throw {status:400,body:{code:-460}}
+  },box(web))
+  const sources=new SourceRegistry({entries:[],resolveOrder:[]} as any,undefined,service)
+  const publicSong={...track,key:'public',origins:[{...track.origins[0],providerId:'mf:sub-wy'},
+    {platform:'tx',providerId:'metadata',songId:'same-recording'}]}
+  sources.providers=[{id:'independent',kind:'custom',name:'test',health:{status:'ok',okCount:0,failCount:0},
+    caps:{platforms:['wy','tx'],qualities:['flac'],supportsSearch:false},
+    resolveUrl:async origin=>{secondary++;assert.equal(origin.platform,'tx');return 'http://127.0.0.1/ok'}}]
+  const route=await sources.resolveUrl(publicSong,'flac',{onAccountIssue:(...info)=>diagnostics.push(info)})
+  assert.equal(route.providerId,'independent')
+  assert.deepEqual(diagnostics,[['rejected',-460,true]])
+  for(const options of [{pinnedProviderId:NETEASE_ID},{download:true},{preferReliable:false}])
+    await assert.rejects(sources.resolveUrl(publicSong,'flac',options),/-460/)
+  await assert.rejects(sources.resolveUrl(track,'flac'),/-460/)
+  assert.equal(secondary,1)
+  const prev=accountRequests
+  const backup=await sources.resolveUrl(publicSong,'flac',{excludeProviders:[NETEASE_ID],standby:true})
+  assert.equal(backup.providerId,'independent')
+  assert.equal(accountRequests,prev)
+  await assert.rejects(sources.resolveUrl(track,'flac',{excludeProviders:[NETEASE_ID]}),/授权/)
+  assert.equal(secondary,2)
+})
+
+test('试听、禁止播放、登录失效和下载无权的条目不会改走公开扩展',async()=>{
+  for(const reason of ['denied','preview','login']){
+    const api=new NeteaseAccount(async name=>{
+      if(name==='login_status')return access()
+      if(reason==='login')return {status:401,body:{code:401}}
+      return ok({data:[{...item('x'),...reason==='preview'?{freeTrialInfo:{}}:{canPlay:false,canDownload:false}}]})
+    },box(web))
+    const reg=new SourceRegistry({entries:[],resolveOrder:[]} as any,undefined,api)
+    let attempts=0
+    reg.providers=[{id:'independent',kind:'custom',name:'test',health:{status:'ok',okCount:0,failCount:0},
+       caps:{platforms:['tx'],qualities:['flac'],supportsSearch:false},resolveUrl:async()=>{attempts++;return 'http://127.0.0.1/test'}}]
+    const song={...track,origins:[{...track.origins[0],providerId:'catalog'}, {providerId:'catalog',platform:'tx',songId:'test'}]}
+    await assert.rejects(reg.resolveUrl(song,'flac'),AccountError)
+    assert.equal(attempts,0)
+  }
+})

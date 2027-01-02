@@ -31,7 +31,7 @@ function normalize(access:LibraryConnection):LibraryConnection{
   const username=text(access?.username)
   if(!['apiKey','password'].includes(access?.mode)||(!username&&access.mode==='password')||
       typeof access.secret!=='string'||!access.secret||access.secret.length>4096||/[\r\n]/.test(access.secret))throw new CatalogError('credentials')
-  return {base,username:access.mode==='password'?username:'',mode:access.mode,secret:access.secret,remember:!!access.remember,match:!!access.match}
+  return {base,username:access.mode==='password'?username:'',mode:access.mode,secret:access.secret,remember:!!access.remember,match:!!access.match,matchAccount:access.matchAccount===true}
 }
 function auth(c:LibraryConnection, fields:Record<string,string>={}){
   const data=new URLSearchParams({c:'LISN',v:'1.16.1',f:'json',...fields})
@@ -60,7 +60,7 @@ export class Navidrome {
   }
   state():NavStatus{
     const c=this.current
-    return c?{connected:true,host:new URL(c.base).host,checked:this.checked,match:c.match,saved:this.saved}:{connected:false}
+    return c?{connected:true,host:new URL(c.base).host,checked:this.checked,match:c.match,matchAccount:c.matchAccount,saved:this.saved}:{connected:false}
   }
   private account(){
     if(!this.current)throw new CatalogError('disconnected')

@@ -15,13 +15,15 @@ function Timeline(){
   const [seek,to]=useState<number>()
   const locked=useStore(s=>s.loading||!s.streamUrl||s.stage==='failed')
   const key=useStore(s=>s.current?.key)
+  const catalogSeconds=useStore(s=>(s.current?.durationMs??0)/1000)
+  const listed=!duration && Number.isFinite(catalogSeconds) && catalogSeconds>0
   useEffect(()=>to(undefined),[key])
   const at=seek??position
   function apply(sec:number){if(!locked&&duration)getAudio().currentTime=Math.max(0,Math.min(duration,sec));to(undefined)}
   return <div className="timeline"><span>{clock(at)}</span><input type="range" aria-label="播放进度" min={0} max={duration||1} step={.05} disabled={locked||!duration}
     style={{'--fill':(duration?100*at/duration:0)+'%'} as React.CSSProperties} value={Math.min(duration,at)}
     onChange={e=>to(+e.target.value)} onPointerUp={e=>apply(+e.currentTarget.value)} onPointerCancel={()=>to(undefined)}
-    onKeyUp={e=>apply(+e.currentTarget.value)}/><span>{duration?clock(duration):'0:00'}</span></div>
+    onKeyUp={e=>apply(+e.currentTarget.value)}/><span title={listed?'曲库标注时长，当前没有可播放的音频时长':undefined}>{duration?clock(duration):listed?'约'+clock(catalogSeconds):'–:––'}</span></div>
 }
 
 function Volume(){

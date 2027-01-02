@@ -2,7 +2,13 @@
 
 Windows 桌面音乐播放器，支持本地曲库、网易云账号、可选的音源插件和独立桌面歌词演出。
 
-[下载 Windows 0.3.0](https://github.com/CidneyAurum/lisn/releases/tag/v0.3.0) · [核对 SHA-256](https://github.com/CidneyAurum/lisn/releases/download/v0.3.0/SHA256SUMS.txt) · [音源说明](SOURCES.md) · [开发与测试](PLAYBACK.md)
+[下载 Windows 0.3.1](https://github.com/CidneyAurum/lisn/releases/tag/v0.3.1) · [核对 SHA-256](https://github.com/CidneyAurum/lisn/releases/download/v0.3.1/SHA256SUMS.txt) · [音源说明](SOURCES.md) · [开发与测试](PLAYBACK.md)
+
+## 遇到播放问题
+
+遇到异常短音频时，程序会拦截并尝试同曲备选。「仅本曲换源」不会改写锁定设置。「切回自动」会保存新的选择。网易云临时拒绝请求时可稍后重试。装有网易云音乐 Windows 客户端的用户可点击「网易云客户端播放」，播放和登录由该客户端处理。
+
+参见[上游源码对照](SOURCE_REVIEW.md)和[复测说明](PLAYBACK.md)。
 
 ## 新版入口
 

@@ -631,3 +631,55 @@ test('首轮元数据校验可以暂停，迟到的六秒提示不能恢复播�
   assert.equal(useStore.getState().stage,'paused')
   assert.equal(audio.listeners.get('loadedmetadata')?.size,0)
 })
+
+test('补齐的旧记录在时长未知时保持暂停，得到 11 秒元数据后拦截，无有效备选不跳歌',async()=>{
+  const track=song('legacy-entry')
+  audio.duration=Infinity
+  api.resolve=async()=>({...stream('tiny'),expectedMs:179000})
+  const pending=useStore.getState().play(track,[track,song('next-item')])
+  await settle()
+  assert.equal(audio.playCalls,0)
+  audio.duration=11.5
+  audio.dispatchEvent(new Event('durationchange'))
+  await pending
+  assert.equal(audio.playCalls,0)
+  assert.equal(useStore.getState().playbackError,'notice')
+  assert.equal(useStore.getState().queueIdx,0)
+  assert.equal(audio.listeners.get('durationchange')?.size,0)
+})
+test('仅本曲换源不写设置，下一首恢复原先锁定',async()=>{
+  const calls:(string|null|undefined)[]=[]
+  const first=song('legacy-once'),second=song('next-locked')
+  useStore.setState({pinnedSourceId:'fixed'})
+  api.resolve=async(item,_q,pin,options)=>{
+    calls.push(pin)
+    if(calls.length===1)throw Error('锁定音源解析失败')
+    if(calls.length===2)assert.deepEqual(options?.excludeProviders,['fixed'])
+    return {...stream(item.key),providerId:pin||'backup'}
+  }
+  try {
+    await useStore.getState().play(first,[first,second])
+    assert.equal(useStore.getState().playbackError,'locked')
+    useStore.getState().retryPlayback(true)
+    await settle()
+    assert.equal(useStore.getState().resolveInfo?.providerId,'backup')
+    assert.equal(useStore.getState().pinnedSourceId,'fixed')
+    useStore.getState().playNext()
+    await settle()
+    assert.deepEqual(calls,['fixed',null,'fixed'])
+    assert.equal(useStore.getState().queueIdx,1)
+    assert.equal(useStore.getState().resolveInfo?.providerId,'fixed')
+  }finally{useStore.setState({pinnedSourceId:null})}
+})
+test('长曲首秒解码不会计为可靠音源，连续稳定推进才报告',async()=>{
+  const reports:string[]=[]
+  api.playbackReport=r=>reports.push(r.status)
+  try{
+    await useStore.getState().play({...song('actual-progress'),durationMs:180000})
+    for(let i=1;i<=14;i++){audio.currentTime=i;audio.dispatchEvent(new Event('timeupdate'))}
+    assert.deepEqual(reports,[])
+    audio.currentTime=15.5
+    audio.dispatchEvent(new Event('timeupdate'))
+    assert.deepEqual(reports,['playing'])
+  }finally{delete api.playbackReport}
+})

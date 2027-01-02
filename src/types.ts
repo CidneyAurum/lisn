@@ -150,12 +150,18 @@ export interface UserPlaylist {
 export interface GlassApi {
   collections: import('../shared/collections').CollectionAPI
   netease: import('../shared/netease').NetEaseApi
+  cloudMusicInstalled():Promise<boolean>
+  cloudMusicMatch(song:Song):Promise<string|undefined>
+  cloudMusicPlay(id:string):Promise<void>
   openOfficial(target: import('../shared/official').OfficialTarget): Promise<void>
   onOfficialAudio(cb: () => void): () => void
   devFixture?: boolean
   search(keyword: string, page?: number): Promise<SearchPage>
   resolve(song: Song, quality: string, pinnedProviderId?: string | null, options?: PlaybackOptions): Promise<StreamTicket>
   cancelResolve?(requestId: string): void
+  recoverLocal?(streamUrl:string):Promise<{streamUrl:string;missingMs:number}|undefined>
+  releaseLocal?(streamUrl:string):void
+  streamFormat?(streamUrl:string): Promise<string|undefined>
   streamFailure?(streamUrl: string): Promise<'network' | 'format' | 'notice' | undefined>
   playbackReport?(report: PlaybackReport): void
   diag?(message: string): void

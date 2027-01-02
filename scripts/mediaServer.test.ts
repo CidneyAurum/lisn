@@ -364,3 +364,19 @@ test('自动模式还有其他来源时，首包超时不会在代理层同址�
   assert.equal(requests,1)
   assert.equal(referer,undefined)
 })
+
+test('星澜酷我按完整资源大小在发出首字节前止损，Range 片段和事先标明的 11 秒短曲放行',async t=>{
+  const {proxy,target}=await fixture(t,(req,res)=>{
+    const size=req.url==='/long'?3698435:185336
+    res.writeHead(206,{'Content-Type':'audio/mpeg','Content-Range':'bytes 0-255/'+size,'Content-Length':256})
+    res.end(bytes)
+  })
+  for(const [file,expected,blocked] of [['/clip',undefined,true],['/clip',179000,true],['/clip',11000,false],['/long',179000,false]] as const){
+    const ticket=proxy.streamUrlFor(target(file),{providerId:'lx:pack-xinglan',platform:'kw',quality:'flac',expectedMs:expected})
+    const result=await get(ticket,{Range:'bytes=0-255'})
+    assert.equal(result.status,blocked?502:206)
+    assert.equal(result.body.length,blocked?0:256)
+    assert.equal(proxy.failureFor(ticket),blocked?'notice':undefined)
+    assert.equal(proxy.formatFor(ticket),blocked?undefined:'MPEG')
+  }
+})

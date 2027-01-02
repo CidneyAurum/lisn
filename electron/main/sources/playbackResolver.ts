@@ -12,6 +12,8 @@ export interface ResolveOptions extends Partial<PlaybackOptions> {
   download?: boolean
   hedgeMs?: number
   perAttemptMs?: number
+  skipPlatform?:string
+  onAccountIssue?: (reason:string, code:number|undefined, fallback:boolean)=>void
   onAttempt?: (info: {provider:string;platform:string;quality:string;outcome:string;elapsed:number;requests:number;statuses:number[]}) => void
 }
 export interface Attempt { p: SourceProvider; origin: SongOrigin; route: Route; song: Song;
@@ -66,7 +68,7 @@ export function plan(providers: SourceProvider[], song: Song, chain: string[], o
       const origins = p.caps.canMatchLegacy ? [...song.origins].sort((a,b) =>
         Number(b.providerId === p.id) - Number(a.providerId === p.id)) : song.origins
       for (const origin of origins) {
-        if (origin.platform === 'mg' || !p.caps.platforms.includes(origin.platform as any)) continue
+        if (origin.platform === 'mg' || origin.platform===options.skipPlatform || !p.caps.platforms.includes(origin.platform as any)) continue
         const supported = p.caps.qualityByPlatform?.[origin.platform]
         if (supported && !supported.includes(quality)) continue
         if (p.kind === 'musicfree-plugin' && !p.caps.canMatchLegacy && (p.id !== origin.providerId || !origin.extra?.mfItem)) continue

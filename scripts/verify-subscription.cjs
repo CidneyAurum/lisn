@@ -21,9 +21,9 @@ for(const row of lx){
   approved.set('https://fastly.jsdelivr.net/gh/'+row.repo+'@'+row.revision+'/'+row.file,row.id)
 }
 let simulate=false
-const tone=fs.readFileSync(path.join(__dirname,'../../qa-local/tones/LISN - Tone 40.flac'))
+const tone=fs.readFileSync(path.join(process.env.LISN_QA_TONES||path.resolve(__dirname,'../../qa-local/tones'),'LISN - Tone 40.flac'))
 const mockAudio='http://127.0.0.1:19876/generated-tone.mp3'
-const shortTone=fs.readFileSync(path.join(__dirname,'../../qa-local/tones/LISN - Tone 6.mp3'))
+const shortTone=fs.readFileSync(path.join(process.env.LISN_QA_TONES||path.resolve(__dirname,'../../qa-local/tones'),'LISN - Tone 6.mp3'))
 const shortUrl='http://127.0.0.1:19876/qa-small.mp3'
 let profile
 const actualFetch=globalThis.fetch

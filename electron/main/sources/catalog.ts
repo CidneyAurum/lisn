@@ -1,4 +1,5 @@
 import type { Song, SongOrigin } from './spi'
+import {platformId} from '../../../shared/trackIdentity'
 import { networkSignal } from './playbackResolver'
 
 const string = (s:unknown) => typeof s === 'string' || typeof s === 'number' ? String(s).trim() : ''
@@ -50,6 +51,24 @@ export function sameVersion(target:Song, other:Song) {
     return Math.abs(other.durationMs! - target.durationMs!)<=3500
   return !!album && norm(other.album)===album
 }
+/** 只有无冲突的时长才能用于拦截片段。不同平台将秒数取整允许小幅误差。 */
+export function consistentDuration(values:(number|undefined)[]) {
+  const times=values.filter((v):v is number=>Number.isFinite(v) && v!>0 && v!<86_400_000)
+  if(!times.length || Math.max(...times)-Math.min(...times)>3500)return
+  return Math.round(Math.min(...times))
+}
+
+/** 旧收藏常只有曲名、歌手、专辑和原始编号。相同平台存在其他版本时不得猜测。 */
+export function matchingDuration(target:Song,rows:Song[]) {
+  if(!norm(target.album) || !norm(target.artist) || !norm(target.name))return
+  const matches=rows.filter(t=>sameVersion(target,t) && t.origins.length>0)
+  const native=new Set(target.origins.map(o=>o.platform+':'+platformId(o)))
+  const exact=matches.filter(t=>t.origins.some(o=>native.has(o.platform+':'+platformId(o))))
+  const accepted=exact.length?exact:matches.filter(t=>t.origins.every(o=>!target.origins.some(old=>old.platform===o.platform)))
+  if(new Set(accepted.flatMap(t=>t.origins.map(o=>o.platform+':'+platformId(o)))).size!==1)return
+  return consistentDuration(accepted.map(t=>t.durationMs))
+}
+
 export function exactVersion(target:Song, others:Song[], platform:string): SongOrigin | undefined {
   if(!norm(target.name) || !norm(target.artist) || target.artist==='未知歌手' || target.key.startsWith('local:'))return
   const matches = new Map<string,SongOrigin>()

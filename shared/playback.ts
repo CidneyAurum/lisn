@@ -9,6 +9,8 @@ export interface Route {
   platform: string
   quality: string
   note?: string
+  format?: string
+  expectedMs?: number
   crossPlatform?: boolean
 }
 export interface StreamTicket extends Route {
@@ -47,7 +49,7 @@ export const failureLabel: Record<FailureKind, string> = {
   source: '没有找到可用的播放地址，请检查音源',
   network: '音频传输中断，请检查网络或更换音源',
   format: '音频内容无法解码，请更换音质或音源',
-  notice: '音源返回了过期提示或不完整音频，请检查音源授权或更换音源',
+  notice: '已拦截异常短音频或提示，未播放此片段',
   local: '本地文件不可读，请检查文件位置和格式',
   device: '无法启动音频输出，请检查设备后重试',
   account: '网易云账号或曲目授权不可用，请检查登录状态与曲目权限',

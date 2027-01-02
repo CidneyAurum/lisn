@@ -95,8 +95,10 @@ export class LxSourceManager {
     fs.mkdirSync(path.join(this.dir, 'scripts'), { recursive: true })
     fs.mkdirSync(path.join(this.dir, 'backup'), { recursive: true })
     const persisted = readState<PersistShape>(this.configPath(), 'entries')
+    // 旧配置可能只有内置标识，缺失的地址由下面的固定清单恢复。
     this.entries = (persisted?.entries ?? []).filter(e =>
-      !excludedPreset('lx:' + e.id) && !blockedScriptURL(e.rawUrl))
+      e && typeof e.id === 'string' && !excludedPreset('lx:' + e.id) &&
+      (catalog.some(row=>row.id===e.id) || (typeof e.rawUrl==='string' && !blockedScriptURL(e.rawUrl))))
     for (const row of catalog) {
       const preset: LxSourceEntry = {
         id:row.id, name:row.name, repo:row.repo, file:row.file, branch:row.revision, enabled:false,
@@ -107,7 +109,7 @@ export class LxSourceManager {
       if (old) Object.assign(old,preset,{enabled:old.enabled})
       else this.entries.push(preset)
     }
-    this.resolveOrder = (persisted?.resolveOrder ?? []).filter(id => !invalidPlaybackPin(id))
+    this.resolveOrder = (Array.isArray(persisted?.resolveOrder)?persisted.resolveOrder:[]).filter(id => typeof id==='string' && !invalidPlaybackPin(id))
     this.save()
   }
 

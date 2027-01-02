@@ -1,8 +1,28 @@
-import { BrowserWindow, ipcMain, session } from 'electron'
+import { app, BrowserWindow, ipcMain, session, shell } from 'electron'
+import path from 'node:path'
+import { cloudMusicLink } from './cloudMusicLink'
+import type { SourceRegistry } from './sources/registry'
+import type { Song } from './sources/spi'
 import { allowedOfficialPage, officialUrl, officialNames, type OfficialSite, type OfficialTarget } from '../../shared/official'
 
 /** 官网负责登录和播放。独立浏览会话无 LISN preload，也不把凭据读回或注入插件。 */
-export function registerOfficialPages(main: () => BrowserWindow | null) {
+export function registerOfficialPages(main: () => BrowserWindow | null, registry:SourceRegistry) {
+  const trusted=(event:Electron.IpcMainInvokeEvent)=>{
+    if(event.sender!==main()?.webContents || event.senderFrame!==event.sender.mainFrame)throw Error('仅允许从播放器打开')
+  }
+  const installed=async()=>{
+    if(process.platform!=='win32')return false
+    const info=await app.getApplicationInfoForProtocol('orpheus://').catch(()=>undefined)
+    return !!info && path.basename(info.path).toLowerCase()==='cloudmusic.exe'
+  }
+  ipcMain.handle('official:desktop-available',event=>{trusted(event);return installed()})
+  ipcMain.handle('official:desktop-match',(event,song:Song)=>{trusted(event);return registry.cloudMusicId(song)})
+  ipcMain.handle('official:desktop-play',async(event,id:string)=>{
+    trusted(event)
+    const url=cloudMusicLink(id)
+    if(!await installed())throw Error('未找到网易云客户端')
+    await shell.openExternal(url)
+  })
   const windows = new Map<OfficialSite, BrowserWindow>()
   const onAccountPage = new Set<OfficialSite>()
   const timeout = 18000
@@ -76,7 +96,7 @@ export function registerOfficialPages(main: () => BrowserWindow | null) {
     } finally { clearTimeout(timer) }
   }
   ipcMain.handle('official:open', async (event, target: OfficialTarget) => {
-    if (event.sender !== main()?.webContents) throw new Error('仅支持从播放器打开官网')
+    trusted(event)
     await open(target)
   })
 }

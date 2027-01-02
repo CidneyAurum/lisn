@@ -55,7 +55,7 @@ export function ServerView(){
     busy(true);setNote('')
     try{
       const next=await api.connect({base:field('address').trim(),username:field('username').trim(),mode:user?'password':'apiKey',
-        secret:field('secret'),remember:data.has('remember'),match:data.has('match')})
+        secret:field('secret'),remember:data.has('remember'),match:data.has('match'),matchAccount:data.has('matchAccount')})
       if(id!==epoch.current)return
       setStatus(next);await open()
     }catch(e){if(epoch.current===id)setNote(issue(e))}
@@ -81,11 +81,12 @@ export function ServerView(){
         {user&&<label>用户名<input required name="username" autoComplete="off"/></label>}
         <label>{user?'密码':'API 密钥'}<input key={String(user)} type="password" autoComplete="off" name="secret" required/></label>
         <label className="checkbox"><input type="checkbox" name="match"/>允许将公开曲目名称和歌手发往此服务器进行同曲匹配</label>
+        <label className="checkbox"><input type="checkbox" name="matchAccount"/>网易云暂时不可用时，允许将本曲歌名和歌手发到此服务器查找同版录音</label>
         <label className="checkbox"><input type="checkbox" name="remember"/>在此设备记住连接</label>
         <button className="mini-btn primary" disabled={pending}>{pending?<LoaderCircle className="spin"/>:<KeyRound/>}验证并连接</button>
       </form>
     </div>:<>
-      <p className="hint">{status.host} · {status.saved?'已加密保存':'仅本次连接'} · 同曲匹配{status.match?'已开启':'已关闭'}</p>
+      <p className="hint">{status.host} · {status.saved?'已加密保存':'仅本次连接'} · 公开曲目匹配{status.match?'已开启':'已关闭'} · 网易云匹配{status.matchAccount?'已开启':'已关闭'}</p>
       <form className="cloud-search" onSubmit={e=>{e.preventDefault();void open(undefined,String(new FormData(e.currentTarget).get('q')||'').trim())}}>
         <Search size={17}/><input name="q" placeholder="仅搜索私人曲库" maxLength={160}/>
         <button className="mini-btn primary" type="submit" disabled={pending}>搜索</button>

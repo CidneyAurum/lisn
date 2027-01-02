@@ -9,6 +9,8 @@ files:
   - build/icon.png
   - build/icon.ico
 asar: true
+asarUnpack:
+  - out/main/flac/**
 npmRebuild: false
 win:
   target:

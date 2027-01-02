@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ExternalLink, ShieldCheck } from 'lucide-react'
 import { officialNames, officialTrack, type OfficialTarget } from '../../shared/official'
 import { useStore } from '../stores/store'
@@ -23,9 +23,40 @@ export function OfficialButton({ target, compact, badge }: {
         useStore.getState().showToast(name + '官网暂时无法打开，请检查网络后重试')
       } finally { setOpening(false) }
     }}>
-    {badge ? <SourceBadge platform={target.site}/> : opening ? '正在打开…' : compact ? '官网播放' : name + (target.id ? ' · 打开本曲' : ' · 登录')}
+    {badge ? <SourceBadge platform={target.site}/> : opening ? '正在打开…' : compact ? '官网打开' : name + (target.id ? ' · 打开本曲' : ' · 登录')}
     <ExternalLink size={badge ? 10 : 13}/>
   </button>
+}
+
+/** 外部客户端只在点击后接管，提交请求不等于 LISN 播放成功。 */
+export function CloudMusicButton({song}:{song:Song}){
+  const [ready,setReady]=useState(false)
+  const [busy,setBusy]=useState(false)
+  const alive=useRef(false)
+  const direct=officialTrack(song,'wy')
+  const lookup=useStore(s=>s.sources?.providers.some(p=>p.id==='mf:sub-wy' && p.caps.metadataOnly))
+  useEffect(()=>{
+    alive.current=true
+    void window.glass.cloudMusicInstalled?.().then(v=>{if(alive.current)setReady(v)}).catch(()=>{})
+    return ()=>{alive.current=false}
+  },[])
+  if(!ready || (!direct&&(!lookup || !song.album&&!song.durationMs || !song.origins.length ||
+    song.origins.some(o=>!['tx','kw','kg'].includes(o.platform)))))return null
+  const open=async()=>{
+    setBusy(true)
+    const state=useStore.getState
+    try{
+      const id=direct?.id??await window.glass.cloudMusicMatch(song)
+      if(!alive.current || state().current?.key!==song.key || state().stage!=='failed')return
+      if(!id){state().showToast('没有找到唯一匹配的网易云版本，未打开客户端');return}
+      await window.glass.cloudMusicPlay(id)
+      if(alive.current)state().showToast('已发送至网易云客户端，请在客户端查看授权和播放状态')
+    }catch{if(alive.current)state().showToast('客户端未能打开，请检查网易云安装或在官网查看')}
+    finally{if(alive.current)setBusy(false)}
+  }
+  return <button className="mini-btn cloud-client" disabled={busy} onClick={()=>void open()}
+    title={direct?'交给网易云客户端播放，使用客户端的登录与播放权限':'用已启用的检索插件核对同版歌曲，匹配后交给网易云客户端播放'}>
+    <ExternalLink size={13}/>{busy?'核对中…':'网易云客户端播放'}</button>
 }
 
 export function OfficialTrackLinks({ song }: { song?: Song | null }) {

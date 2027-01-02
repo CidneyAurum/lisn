@@ -148,10 +148,10 @@ export class DownloadManager {
       const mime = upstream.headers.get('content-type') ?? ''
       if (/text|html|json|xml/i.test(mime)) throw new Error('响应不是音频文件')
       const total = Number(upstream.headers.get('content-length') ?? 0)
-      if (noticeResponse({providerId:res.providerId,expectedMs:song.durationMs},
+      if (noticeResponse({providerId:res.providerId,platform:res.platform,quality:res.quality,expectedMs:res.expectedMs??song.durationMs},
         mime.toLowerCase().split(';')[0].trim(),total,new URL(upstream.url || res.url).pathname)) {
         await upstream.body.cancel()
-        throw new ResolveError('音源返回提醒，未保存文件')
+        throw new ResolveError('已拦截异常音频，未保存文件')
       }
       item.total = total
       const temp = path.join(dir, '.lisn-' + randomUUID() + '.part')

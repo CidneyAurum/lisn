@@ -63,17 +63,22 @@ export function applySongCovers(songs: Song[], covers: ReadonlyMap<string, strin
 }
 
 /** Register before assigning src, and release listeners on every exit path. */
-export function waitForMetadata(audio: HTMLAudioElement, signal: AbortSignal, timeoutMs = 4000): Promise<boolean> {
+export function waitForMetadata(audio: HTMLAudioElement, signal: AbortSignal, timeoutMs = 4000, needDuration=false): Promise<boolean> {
   if (signal.aborted) return Promise.resolve(false)
   return new Promise(resolve => {
     const finish = (ready: boolean) => {
       clearTimeout(timer)
       audio.removeEventListener('loadedmetadata', onMetadata)
+      audio.removeEventListener('durationchange', onDuration)
       audio.removeEventListener('error', onError)
       signal.removeEventListener('abort', onAbort)
       resolve(ready)
     }
-    const onMetadata = () => finish(true)
+    const onDuration=()=>{if(Number.isFinite(audio.duration) && audio.duration>0)finish(true)}
+    const onMetadata = () => {
+      if(!needDuration || (Number.isFinite(audio.duration) && audio.duration>0))finish(true)
+      else audio.addEventListener('durationchange', onDuration)
+    }
     const onError = () => finish(false)
     const onAbort = () => finish(false)
     const timer = setTimeout(() => finish(false), timeoutMs)

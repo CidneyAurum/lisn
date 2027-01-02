@@ -520,3 +520,69 @@ test('星澜缓存再次给出已识别的提示音时，换同曲另一平台�
   assert.equal(second.platform,'tx')
   assert.notEqual(second.url,bad)
 })
+
+import { matchingDuration, consistentDuration } from '../electron/main/sources/catalog'
+import { implausibleDuration, mediaFormat } from '../shared/mediaValidation'
+
+test('旧记录只采用同专辑、同歌手、同名且无歧义的时长，平台内编号冲突时拒绝猜测',()=>{
+  const old:Song={...song('Signal'),album:'QA'}
+  const item={...old,origins:[{providerId:'mf:sub-wy',platform:'wy',songId:'123'}],durationMs:179000}
+  assert.equal(matchingDuration(old,[item]),179000)
+  for(const change of [{album:'Other'},{artist:'other'}, {name:'Signal (Live)'}, {origins:[{...old.origins[0],songId:'new'}]}])
+    assert.equal(matchingDuration(old,[{...item,...change}]),undefined)
+  assert.equal(matchingDuration(old,[item,{...item,origins:[{...item.origins[0],songId:'456'}]}]),undefined)
+  assert.equal(consistentDuration([179100,178744,undefined]),178744)
+  assert.equal(consistentDuration([179000,11000]),undefined)
+  assert.equal(implausibleDuration(179000,11050),true)
+  assert.equal(implausibleDuration(248000,30000),true)
+  assert.equal(implausibleDuration(11000,11050),false)
+  assert.equal(implausibleDuration(undefined,11050),false)
+  assert.equal(implausibleDuration(180000,176000),false)
+})
+
+test('酷我异常响应须符合来源、平台、总大小和媒体格式，短曲不能单凭大小或时长丢弃',()=>{
+  const route={providerId:'lx:pack-xinglan',platform:'kw',quality:'flac'}
+  assert(noticeResponse(route,'audio/mpeg',185336,'/test'))
+  assert(!noticeResponse({...route,expectedMs:11000},'audio/mpeg',185336,'/test'))
+  assert(!noticeResponse({...route,providerId:'other'},'audio/mpeg',185336,'/test'))
+  assert(!noticeResponse({...route,platform:'kg'},'audio/mpeg',185336,'/test'))
+  assert(!noticeResponse(route,'audio/flac',185336,'/test'))
+  assert(!noticeResponse(route,'audio/mpeg',undefined,'/test'))
+  assert(!noticeResponse(route,'audio/mpeg',185337,'/test'))
+  assert.equal(mediaFormat('audio/mpeg',Buffer.from('fLaC')),'FLAC')
+  assert.equal(mediaFormat('audio/mpeg',Buffer.from('ID3test')),'MP3')
+  assert.equal(mediaFormat('application/octet-stream'),undefined)
+})
+
+import {cloudMusicLink} from '../electron/main/cloudMusicLink'
+
+test('官方客户端只接收网易云数字编号，协议和命令由主进程固定',async()=>{
+  for(const bad of ['0',0,{},'1?s=2','１２３','123\n','1" --flag','https://invalid.test','9'.repeat(20)])
+    assert.throws(()=>cloudMusicLink(bad))
+  const link=cloudMusicLink('2345678901')
+  assert(link.startsWith('orpheus://'))
+  assert.deepEqual(JSON.parse(Buffer.from(link.slice('orpheus://'.length),'base64').toString()),
+    {type:'song',id:'2345678901',cmd:'play',channel:'webset'})
+  const target={...song('Signal'),album:'QA',durationMs:40000}
+  const rows=[{...target,origins:[{platform:'wy',providerId:'mf:sub-wy',songId:'12345'}]}]
+  const p=provider('mf:sub-wy',{search:async()=>rows,caps:{metadataOnly:true,supportsSearch:true,qualities:[],platforms:['wy']}})
+  assert.equal(await registry(p).cloudMusicId(target),'12345')
+  assert.equal(await registry(p).cloudMusicId({...target,key:'local:private'}),undefined)
+  assert.equal(await registry(p).cloudMusicId({...target,origins:[{providerId:'library:navidrome',platform:'nav',songId:'private'}]}),undefined)
+  assert.equal(await registry(p).cloudMusicId({...target,durationMs:95000}),undefined)
+  rows.push({...target,origins:[{platform:'wy',providerId:'mf:sub-wy',songId:'67890'}]})
+  assert.equal(await registry(p).cloudMusicId(target),undefined)
+})
+
+test('自动模式跨曲暂时后移发生短片段的平台，手动选择仍按原平台顺序',async()=>{
+  const star=provider('lx:pack-xinglan',{caps:{platforms:['kw','tx'],qualities:['128k'],supportsSearch:false},
+    resolveUrl:async o=>'http://localhost/'+o.platform+'/'+o.songId})
+  const reg=registry(star)
+  reg.reportPlayback({requestId:'t',providerId:star.id,platform:'kw',quality:'128k',status:'failed',kind:'notice'})
+  const next=song('Another')
+  next.origins.push({platform:'tx',providerId:'other',songId:'other-version-id'})
+  assert.equal((await reg.resolveUrl(next,'128k')).platform,'tx')
+  assert.equal((await reg.resolveUrl(next,'128k',{pinnedProviderId:star.id})).platform,'kw')
+  reg.reportPlayback({requestId:'t2',providerId:star.id,platform:'kw',quality:'128k',status:'playing'})
+  assert.equal((await reg.resolveUrl(next,'128k')).platform,'kw')
+})

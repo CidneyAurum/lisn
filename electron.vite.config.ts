@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
@@ -12,6 +13,12 @@ export default defineConfig({
       generateBundle() {
         const localRequire = createRequire(resolve(process.cwd(), 'package.json'))
         const { code, notices } = localRequire('./tools/netease/build.cjs').buildClient()
+        const flac=resolve(process.cwd(),'node_modules/libflacjs')
+        for(const file of ['worker.cjs','flac-license.txt','ogg-license.txt','libflac.min.wasm.js','libflac.min.wasm.wasm','LICENSE']){
+          const modulePath=file==='LICENSE'?resolve(flac,file):file.startsWith('libflac.')?
+            resolve(flac,'dist',file):resolve(process.cwd(),'tools/flac',file)
+          this.emitFile({type:'asset',fileName:'flac/'+file,source:readFileSync(modulePath)})
+        }
         this.emitFile({ type:'asset', fileName:'netease-api.cjs', source:code })
         this.emitFile({ type:'asset', fileName:'NETEASE-NOTICE.txt', source:notices })
       }

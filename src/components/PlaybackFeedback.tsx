@@ -1,5 +1,5 @@
 import { officialTrack } from '../../shared/official'
-import { OfficialButton } from './OfficialAccounts'
+import { OfficialButton, CloudMusicButton } from './OfficialAccounts'
 import { AlertCircle, AudioLines, Loader2, RefreshCw, Radio, X } from 'lucide-react'
 import { useStore } from '../stores/store'
 import { failureLabel } from '../../shared/playback'
@@ -26,13 +26,20 @@ export function PlaybackFeedback({ full = false }: { full?: boolean }) {
       if (changed && state.stage === 'failed' && state.current?.key === current.key) state.retryPlayback()
     }
     return <div className={'playback-error' + (full ? ' inline' : '')} role="alert">
-      <AlertCircle size={18} /><span>{failure === 'account' && error || failureLabel[failure]}</span>
+      <AlertCircle size={18} /><span>{failure==='locked' && current.origins.some(o=>o.providerId==='account:netease')
+        ?'当前锁定来源不能直接播放账号曲目，可仅为本曲切回自动。'
+        :failure === 'account' && error || failureLabel[failure]}</span>
       <div>
-        {failure === 'account' && !/私人|Audius|此来源|录音版本/.test(error||'') && <button className="mini-btn primary" onClick={() => {
+        {!local && <CloudMusicButton song={current} key={current.key}/>}
+        {failure === 'account' && !/私人|Audius|此来源|录音版本|同版录音|-460|暂时限制/.test(error||'') && <button className="mini-btn primary" onClick={() => {
           useStore.setState({fullPlayer:false,view:'netease',queueOpen:false})
         }}>我的网易云</button>}
         {failure==='account' && /私人|原服务器/.test(error||'') && <button className="mini-btn" onClick={()=>useStore.getState().setView('server')}>管理私人曲库</button>}
-        {(blocked || (pinned && failure==='account')) && <button className="mini-btn primary" onClick={() => void automatic()}>切回自动</button>}
+        {pinned && (blocked || failure==='account' || failure==='notice') && <>
+          <button className="mini-btn primary retry-once" title="跳过锁定来源，仅为这首歌尝试其它来源，下一首仍保留锁定"
+            onClick={()=>useStore.getState().retryPlayback(true)}>仅本曲换源</button>
+          <button className="mini-btn" onClick={() => void automatic()}>切回自动</button>
+        </>}
         <button className="mini-btn" onClick={() => useStore.getState().retryPlayback()}><RefreshCw size={13} />重试</button>
         <button className="mini-btn" onClick={revealSources}><Radio size={14} />{local ? '查看本地音乐' : '更换音源'}</button>
         {!full && officialTrack(current) && <OfficialButton target={officialTrack(current)!} compact />}
@@ -49,9 +56,11 @@ export function PlaybackFeedback({ full = false }: { full?: boolean }) {
   const source = sources?.providers.find(p => p.id === resolveInfo?.providerId)?.name ?? resolveInfo?.providerId
   const platformName = resolveInfo?.providerId === 'lx:pack-xinglan'
     ? ({kw:'酷我',wy:'网易云',tx:'QQ',kg:'酷狗'} as Record<string,string>)[resolveInfo.platform] : undefined
-  const selected = resolveInfo?.quality==='original'?'原始音质':resolveInfo?.quality.toUpperCase()
-  const label = local ? '本地 · ' + (current.key.split('.').pop()?.toUpperCase() || '音频')
-    : selected ? ([source,platformName].filter(Boolean).join(' / ') + ' · ' + selected + (selected !== quality.toUpperCase() && ['128K','320K','FLAC'].includes(selected) ? '  (首选 ' + quality.toUpperCase() + ')' : '')) : '点击继续播放'
+  const selected = resolveInfo?.format ?? (resolveInfo?.quality==='original'?'原始音质':resolveInfo?.quality.toUpperCase())
+  const preferred = resolveInfo?.format ? (quality==='flac' && selected!=='FLAC' && resolveInfo?.providerId!=='library:local') :
+    !!selected && selected!==quality.toUpperCase() && ['128K','320K','FLAC'].includes(selected)
+  const label = resolveInfo?.providerId==='library:local' && selected==='PCM' ? '本地曲库 · 容错解码' : local ? '本地 · ' + (current.key.split('.').pop()?.toUpperCase() || '音频')
+    : selected ? ([source,platformName].filter(Boolean).join(' / ') + ' · ' + selected + (preferred ? '  (首选 ' + quality.toUpperCase() + ')' : '')) : '点击继续播放'
   return <span className="playback-status" title={label}>
     {stage === 'playing' && <AudioLines size={12} />}<span>{label}</span>
   </span>

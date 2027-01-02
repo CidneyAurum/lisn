@@ -5,7 +5,7 @@ import { NETEASE_ID } from '../../../shared/netease'
 import { AccountError, type NeteaseAccount } from '../neteaseAccount'
 import { platformId } from '../../../shared/trackIdentity'
 import { failureScope, XINGLAN } from '../../../shared/playback'
-import { searchKuwo, exactVersion, sameVersion } from './catalog'
+import { searchKuwo, exactVersion, sameVersion, matchingDuration, consistentDuration } from './catalog'
 import { resourceId } from './playbackResolver'
 import { interruptible, plan, resolveDeadline, runPlan, type ResolveOptions, type Resolution } from './playbackResolver'
 import type { PlaybackReport } from '../../../shared/playback'
@@ -108,6 +108,7 @@ export class SourceRegistry {
 
   // 脚本缓存只认识地址，不知道该地址是否被播放器判为提醒。只存摘要和到期时间。
   private readonly invalidMedia = new Map<string,number>()
+  private readonly recentShort = new Map<string,number>()
   private readonly versionMatches = new RequestCache<SongOrigin | undefined>(180000, 30000, 140)
 
   constructor(public lx: LxSourceManager, public mf?: MusicFreeManager, private account?:NeteaseAccount,readonly collections?:Libraries) {}
@@ -147,6 +148,8 @@ export class SourceRegistry {
     this.picCache.clear()
     this.lyricCache.clear()
     this.versionMatches.clear()
+    this.durations.clear()
+    this.metadataRows.clear()
   }
 
   snapshot() {
@@ -176,6 +179,10 @@ export class SourceRegistry {
   }
 
   reportPlayback(report: PlaybackReport): void {
+    if(report.providerId===XINGLAN && ['kw','kg','wy','tx'].includes(report.platform)) {
+      if(report.status==='playing')this.recentShort.delete(report.platform)
+      else if(report.kind==='notice')this.recentShort.set(report.platform,Date.now()+5*60_000)
+    }
     if (report.status==='failed' && report.kind==='notice' && report.providerId===XINGLAN &&
         report.resourceId && /^[A-Za-z0-9_-]{43}$/.test(report.resourceId)) {
       if (this.invalidMedia.size>=128) this.invalidMedia.delete(this.invalidMedia.keys().next().value!)
@@ -193,11 +200,81 @@ export class SourceRegistry {
     }
   }
 
+  /** 对已保存的公开曲目补时长，不改收藏和曲目标识，也不查用户的私人曲目。 */
+  private readonly durations = new RequestCache<number | undefined>(30*60_000,30_000,256)
+  private readonly metadataRows = new RequestCache<Song[]>(180_000,30_000,140)
+  private catalogRows(song:Song,p:SourceProvider) {
+    const key=JSON.stringify([p.id,song.name,song.artist,song.album])
+    return this.metadataRows.get(key,()=>withTimeout(p.search!(song.name.trim()+' '+song.artist.trim(),1),3800))
+  }
+  /** 客户端入口只在本人点击后查找。无唯一版本时不猜编号，私人曲库不参与公开检索。 */
+  async cloudMusicId(song:Song):Promise<string|undefined>{
+    if(!song || !Array.isArray(song.origins) || song.key?.startsWith('local:') || nativeCollection(song))return
+    const direct=song.origins.find(o=>o.platform==='wy')
+    if(direct) {
+      const id=platformId(direct)
+      return /^[1-9]\d{0,18}$/.test(id)?id:undefined
+    }
+    if(!song.name || !song.artist || !song.origins.length || (!song.album && !song.durationMs) ||
+       song.origins.some(o=>o.providerId===NETEASE_ID || !['kw','tx','kg'].includes(o.platform)))return
+    const p=this.providers.find(p=>p.id==='mf:sub-wy'&&p.caps.metadataOnly&&p.search&&p.health.status!=='disabled')
+    if(!p)return
+    const origin=exactVersion(song,await this.catalogRows(song,p),'wy')
+    if(!origin)return
+    const id=platformId(origin)
+    return /^[1-9]\d{0,18}$/.test(id)?id:undefined
+  }
+
+  private async fillMissingDuration(song:Song, opts:ResolveOptions, deadline:number):Promise<number|undefined>{
+    if(song.durationMs && song.durationMs>0 && Number.isFinite(song.durationMs))return song.durationMs
+    if(!song.origins.length || !song.name || !song.artist || song.artist==='未知歌手' ||
+      song.key.startsWith('local:') || song.origins.some(o=>o.providerId===NETEASE_ID || !['kw','tx','wy','kg'].includes(o.platform))) return
+    const fromTags=consistentDuration(song.origins.map(o=>{
+      const raw=o.extra?.mfItem as Record<string,unknown>|undefined
+      return Number(raw?.duration)*1000
+    }))
+    if(fromTags)return fromTags
+    if(!song.album || opts.standby ||
+        (opts.pinnedProviderId && opts.pinnedProviderId!==XINGLAN) ||
+        !this.providers.some(p=>p.id===XINGLAN && p.health.status!=='disabled')) return
+    const lookups=this.providers.filter(p=>p.health.status!=='disabled' && p.caps.metadataOnly && !!p.search &&
+      ['mf:sub-wy','mf:sub-tx'].includes(p.id))
+    if(!lookups.length)return
+    const limit=Math.min(1750,deadline-Date.now()-1800)
+    if(limit<=0)return
+    const signal=AbortSignal.any([AbortSignal.timeout(limit),...opts.signal?[opts.signal]:[]])
+    const ready:number[]=[]
+    const pending=this.durations.get(this.metadataKey(song),async()=>{
+      await Promise.all(lookups.map(async p=>{
+        try {
+          const ms=matchingDuration(song,await this.catalogRows(song,p))
+          if(ms)ready.push(ms)
+        }catch{/* 未完成的目录不能拖住其他已确认的版本。 */}
+      }))
+      return consistentDuration(ready)
+    })
+    return interruptible(signal,()=>pending).catch(()=>consistentDuration(ready))
+  }
+
   async resolveUrl(song: Song, quality: string, opts: ResolveOptions = {}): Promise<ResolveResult> {
+    const deadline=resolveDeadline(opts)
+    opts.signal?.throwIfAborted()
+    let expectedMs=await this.fillMissingDuration(song,opts,deadline)
+    opts.signal?.throwIfAborted()
+    const enriched=expectedMs && song.durationMs!==expectedMs?{...song,durationMs:expectedMs}:song
+    const result=await this.resolveCandidate(enriched,quality,opts,deadline)
+    // 目录首轮超时后可能在地址解析期间完成。复用相同缓存和进行中的查询，
+    // 不重复请求，不延长整次点歌的截止时间，留出首包与解码预算。
+    if(!expectedMs && result.providerId===XINGLAN && !opts.standby)
+      expectedMs=await this.fillMissingDuration(song,opts,deadline)
+    opts.signal?.throwIfAborted()
+    return expectedMs && expectedMs!==song.durationMs ? {...result,expectedMs} : result
+  }
+
+  private async resolveCandidate(song:Song, quality:string, opts:ResolveOptions, deadline:number):Promise<ResolveResult> {
     for(const [hash,expiry] of this.invalidMedia) if(expiry<=Date.now())this.invalidMedia.delete(hash)
     if(this.invalidMedia.size)opts={...opts,resources:[...opts.resources??[],...this.invalidMedia.keys()]}
     const chain = QUALITY_CHAIN[quality] ?? ['320k', '128k']
-    const deadline = resolveDeadline(opts)
     const cloudSong=song.origins.some(o=>o.providerId===NETEASE_ID)
     const native=nativeCollection(song)
     const privateServer=native?.providerId===NAV
@@ -228,11 +305,11 @@ export class SourceRegistry {
     const matchNav=remote?.connected && remote.match && !cloudSong && !onlyPublic &&
       song.origins.some(o=>['kw','wy','tx','kg'].includes(o.platform)) && song.name && song.artist &&
       song.artist!=='未知歌手' && !!(song.durationMs || song.album)
-    if(libs && !opts.download && eligible(NAV) && (privateServer || pin===NAV || reliable&&matchNav)){
-      if(!remote?.connected)throw new CatalogError('disconnected')
-      if(cloudSong && !privateServer)throw new CatalogError('notAllowed')
+    const tryServer=async(strict:boolean)=>{
+      if(!remote?.connected || !libs)throw new CatalogError('disconnected')
+      if(cloudSong && !privateServer && !remote.matchAccount)throw new CatalogError('notAllowed')
       try {
-        const deadlineSignal=left(privateServer||pin===NAV?5800:2300)
+        const deadlineSignal=left(strict?5800:2300)
         const origin=privateServer?native:exactVersion(song,(await libs.nav.search(song.name+' '+song.artist,1,deadlineSignal)).songs,'nav')
         if(origin){
           const media=await libs.nav.stream(origin,deadlineSignal)
@@ -240,11 +317,15 @@ export class SourceRegistry {
             crossPlatform:!privateServer,note:privateServer?'私人曲库':'私人曲库同版录音',hasAlternative:!privateServer&&!pin}
           if(candidate(r))return r
         }
-        if(privateServer||pin===NAV)throw new CatalogError('ambiguous')
+        if(strict)throw new CatalogError('ambiguous')
       }catch(e){
         opts.signal?.throwIfAborted()
-        if(privateServer||pin===NAV)throw e
+        if(strict)throw e
       }
+    }
+    if(libs && !opts.download && eligible(NAV) && (privateServer || pin===NAV || reliable&&matchNav)){
+      const result=await tryServer(privateServer||pin===NAV)
+      if(result)return result
     }
     if(privateServer||pin===NAV)throw new CatalogError('disconnected')
     if(pin===AUDIUS && !publicAudio)throw new CatalogError('ambiguous')
@@ -261,26 +342,58 @@ export class SourceRegistry {
     }
     if(onlyPublic && pin && pin!==AUDIUS)throw new ResolveError('请先切回自动选择，再播放 Audius','manual-blocked')
     if(onlyPublic)throw new CatalogError('audiusOffline')
-    if(cloudSong && opts.pinnedProviderId && opts.pinnedProviderId!==NETEASE_ID)
+    if(cloudSong && pin && pin!==NETEASE_ID)
       throw new ResolveError('请先切回自动选择，用网易云账号操作云端曲目','manual-blocked')
-    if ((cloudSong || opts.pinnedProviderId===NETEASE_ID) && !this.account?.state().connected)
+    if ((cloudSong || pin===NETEASE_ID) && !this.account?.state().connected)
       throw new AccountError('login')
-    const linked = this.account?.state().connected
-    if (this.account && linked && (!opts.pinnedProviderId || opts.pinnedProviderId===NETEASE_ID)) {
-      const origin = song.origins.find(o=>o.platform==='wy')
-      const target=origin ?? ((opts.pinnedProviderId===NETEASE_ID || opts.download) ?
-        await this.account.identify(song,left(4200)) : !cloudSong && reliable && !opts.standby && !publicAudio ?
-          await this.account.identify(song,left(2400)).catch(()=>undefined) : undefined)
+    const account=this.account
+    let accountFailure:AccountError|undefined
+    const automatic=!pin && !opts.download && reliable
+    const canMatchAccount=!!(remote?.connected && remote.matchAccount===true && eligible(NAV) && !!libs &&
+      song.name && song.artist && song.artist!=='未知歌手' && (song.durationMs || song.album))
+    // 预备、失败恢复和曾经被拒绝的候选均不能再次抢占本轮选择。
+    const skipAccount=opts.standby || !eligible(NETEASE_ID) || opts.exclude?.some(key=>
+      ['128k','320k','flac'].some(q=>key===routeKey({providerId:NETEASE_ID,platform:'wy',quality:q})))
+    if(account?.state().connected && !skipAccount) {
+      const direct=song.origins.find(o=>o.platform==='wy')
+      const target=direct ?? ((pin===NETEASE_ID || opts.download) ?
+        await account.identify(song,left(4200)) : !cloudSong && reliable && !publicAudio ?
+          await account.identify(song,left(2300)).catch(()=>undefined) : undefined)
       opts.signal?.throwIfAborted()
       if(target){
-        const account = this.account
-        if(opts.excludeProviders?.includes(NETEASE_ID) || opts.standby) throw new AccountError('invalid')
-        const media=await account.media(target,quality,opts.download?'download':'play',left(8000))
-        const id=resourceId(media.url)
-        if(opts.resources?.includes(id)) throw new AccountError('invalid')
-        return {providerId:NETEASE_ID,platform:'wy',quality:media.quality,resourceId:id,url:media.url}
+        const mayFallBack=automatic && (!cloudSong || canMatchAccount)
+        try {
+          const signal=left(mayFallBack?4200:8000)
+          const media=await interruptible(signal,()=>account.media(target,quality,opts.download?'download':'play',signal))
+          const r:Resolution={providerId:NETEASE_ID,platform:'wy',quality:media.quality,resourceId:resourceId(media.url),
+            url:media.url,hasAlternative:mayFallBack}
+          if(candidate(r))return r
+          accountFailure=new AccountError('invalid')
+        }catch(e){
+          opts.signal?.throwIfAborted()
+          const error=e instanceof AccountError?e:
+            (e instanceof Error && ['TimeoutError','AbortError'].includes(e.name))?new AccountError('offline'):undefined
+          if(!error)throw e
+          const transient=['offline','busy','rejected'].includes(error.reason)
+          opts.onAccountIssue?.(error.reason,error.serviceCode,mayFallBack&&transient)
+          // 只处理服务临时不可用。试听、权限、身份和下载错误原样结束。
+          if(!mayFallBack || !transient)throw error
+          accountFailure=error
+        }
+      }else if(cloudSong || pin===NETEASE_ID) throw new AccountError('mismatch')
+    }
+    if(cloudSong){
+      // 账号曲目始终禁止送到社区脚本。仅可使用单独授权的私人服务器匹配。
+      if(automatic && canMatchAccount){
+        const r=await tryServer(false)
+        if(r)return r
       }
-      if(cloudSong || opts.pinnedProviderId===NETEASE_ID) throw new AccountError('mismatch')
+      throw accountFailure ?? new AccountError(skipAccount?'noAlternate':'invalid')
+    }
+    if(accountFailure && !automatic)throw accountFailure
+    // 公开聚合条目仍然有独立的其它平台编号。网易云拒绝时不再尝试其同平台线路。
+    if(accountFailure || opts.excludeProviders?.includes(NETEASE_ID)){
+      opts={...opts,skipPlatform:'wy'}
     }
     const available=this.providers.filter(p=>p.id!==NETEASE_ID && p.kind!=='catalog')
     const groups=plan(available, song, chain, opts)
@@ -303,7 +416,7 @@ export class SourceRegistry {
         const extra=plan([star],{...song,origins:[origin]},chain,opts)[0]
         if(!extra)continue
         const match=async (signal:AbortSignal) => this.versionMatches.get(platform+'|'+key,async()=>{
-          const hits=platform==='kw'?await searchKuwo(keyword,1,signal):await metadata!.search!(keyword,1)
+          const hits=platform==='kw'?await searchKuwo(keyword,1,signal):await this.catalogRows(song,metadata!)
           signal.throwIfAborted()
           return exactVersion(song,hits,platform)
         })
@@ -312,12 +425,19 @@ export class SourceRegistry {
       // 已经随歌单保存的其他平台编号优先于补查。
       groups.push(...choices)
     }
+    // 短片段只影响对应的平台。在其他平台还有同版候选时先试其他线路，保留手动顺序。
+    if(automatic && this.recentShort.size){
+      const now=Date.now()
+      const penalty=(r:{providerId:string;platform:string})=>Number(r.providerId===XINGLAN && (this.recentShort.get(r.platform)??0)>now)
+      groups.sort((a,b)=>penalty(a[0].route)-penalty(b[0].route))
+    }
     const candidates = new Set(groups.map(g=>failureScope(g[0].route))).size
     const result = await runPlan(groups, opts, deadline)
     if (result) {
       if (candidates > 1 && !opts.pinnedProviderId && opts.preferReliable !== false) result.hasAlternative = true
       return result
     }
+    if(accountFailure)throw accountFailure
     if (opts.standby) throw new ResolveError('无备用候选')
     if (opts.pinnedProviderId) throw new ResolveError('锁定音源解析失败', 'manual-blocked')
     opts.signal?.throwIfAborted()

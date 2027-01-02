@@ -24,3 +24,4 @@ function New-LisnTestTone([int]$Frequency,[int]$Seconds,[string]$Extension) {
 New-LisnTestTone 440 186 'mp3'
 New-LisnTestTone 660 40 'flac'
 New-LisnTestTone 880 6 'mp3'
+New-LisnTestTone 740 11 'mp3'

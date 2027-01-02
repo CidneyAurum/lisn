@@ -103,6 +103,30 @@ async function inspect(){
  console.log('PASS 模拟六秒可解码提示在播放前被拦截，同曲独立备用服务起播一次')
  replace=false
  await run('S().pause();true')
+ step='account recovery'
+ // 本地权限夹具只模拟 -460；音频从真实的独立 Navidrome 测试服务取得。
+ const accountTrack={...fake,key:'netease:77777',origins:[{providerId:'account:netease',platform:'wy',songId:'77777'}]}
+ assert(await run('glass.netease.useWebsite().then(s=>s.connected)'))
+ const n=requests.filter(([url])=>url.includes('search3')).length
+ await run('void S().play('+JSON.stringify(accountTrack)+');true')
+ await until(()=>run("S().stage==='failed'&&S().error.includes('-460')"))
+ assert.equal(requests.filter(([url])=>url.includes('search3')).length,n)
+ const opts={base:origin,mode:'password',username:'admin',secret:credential,match:true,remember:true,matchAccount:true}
+ assert(await run('glass.collections.connect('+JSON.stringify(opts)+').then(s=>s.matchAccount)'))
+ assert(await run("S().setPinnedSource('account:netease')"))
+ await run('S().retryPlayback();true')
+ await until(()=>run("S().stage==='failed'&&S().error.includes('-460')&&!!document.querySelector('.retry-once')"))
+ await run("document.querySelector('.retry-once').click();true")
+ await until(()=>run("S().playing&&S().resolveInfo?.providerId==='library:navidrome'&&S().pinnedSourceId==='account:netease'&&A.currentTime>.4"))
+ await run('S().pause();true')
+ console.log('PASS 未单独授权时不向私人服务检索，指定来源失败后仅本曲换源，保留原锁定')
+ assert(await run("S().setPinnedSource(null)"))
+ await run('void S().play('+JSON.stringify(accountTrack)+');true')
+ await until(()=>run("S().playing&&A.currentTime>.4&&S().resolveInfo?.providerId==='library:navidrome'&&S().current.key==='netease:77777'&&A.webkitAudioDecodedByteCount>0"))
+ await wait(12300)
+ assert(await run("A.currentTime>12&&S().queueIdx===0&&S().playing&&S().current.key==='netease:77777'"))
+ await run('S().pause();true')
+ console.log('PASS 模拟网易云 -460 后自动匹配授权的同版录音，真实 Navidrome 串流连续解码超过 12 秒')
  step='preferred local'
  const localFile=path.join(downloads,'LISN - Dawn.flac')
  fs.copyFileSync(path.join(template,'library','LISN - Dawn.flac'),localFile)
@@ -135,6 +159,13 @@ app.whenReady().then(async()=>{
   const u=new URL(d.url)
   cb({cancel:!['file:','data:','about:','blob:'].includes(u.protocol)&&!(u.hostname==='127.0.0.1'&&u.pathname.startsWith('/media/'))})
  })
+ const runtime=path.join(root,'out/main/netease-api.cjs')
+ require(runtime)
+ require.cache[require.resolve(runtime)].exports=async name=>{
+   if(name==='login_status')return {status:200,body:{code:200,data:{account:{id:21},profile:{nickname:'LISN QA'}}}}
+   if(name==='song_url_v1')throw {status:400,body:{code:-460}}
+   return {status:200,body:{code:200}}
+ }
  require(path.join(root,'out/main/index.js'))
  await inspect()
  await finish(0)

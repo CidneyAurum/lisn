@@ -142,7 +142,7 @@ function installFixtures() {
     limbusVisible: async () => false,
     limbusToggle: async () => false,
     onOfficialAudio: noOpSubscription, openOfficial: async () => {},
-    overlayPushLyrics() {}, overlayPushPos() {}, overlaySetConfig() {}, diag() {}, cancelResolve() {}, playbackReport() {}, streamFailure: async () => undefined,
+    overlayPushLyrics() {}, overlayPushPos() {}, overlaySetConfig() {}, diag() {}, cancelResolve() {}, playbackReport() {}, streamFailure: async () => undefined, streamFormat:async()=>undefined,recoverLocal:async()=>undefined,releaseLocal:()=>{},cloudMusicInstalled:async()=>false,
     minimize() {}, maximize() {}, close() {},
     onQueue: noOpSubscription, onTrayControl: noOpSubscription, onSourcesChanged: noOpSubscription,
     onPlaylistsChanged: noOpSubscription, onLimbusState: noOpSubscription,

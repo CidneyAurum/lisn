@@ -1,6 +1,13 @@
 # 音源筛选与官方账号
 
-Windows 0.3.0 · 2027 年 1 月 2 日
+Windows 0.3.1 · 2027 年 1 月 2 日
+
+## 选择与恢复
+
+- 锁定来源发生故障时，「仅本曲换源」只对当前播放操作跳过这一来源。下一首保留原设定。「切回自动」才会更改长期偏好。
+- 网易云授权接口可能在 HTTP 200 中返回业务码 -460。此时保留已验证的会话，展示原错误类型。自动模式下，公开聚合条目可继续尝试其他平台的独立备选。账号条目不发给社区脚本。私人曲库连接表单中另有一项授权，默认关闭，开启后仅在需要时用歌名和歌手向这台服务器查找唯一同版录音。授权过期、仅试听、权限不足和下载拒绝不会触发这一处理。
+- 已安装桌面网易云时可以手动交给客户端。先用合法的网易云编号，缺少时只接受启用的公开目录里唯一同版匹配。参照[桌面协议示例](https://github.com/a2tem1sia/netease-music-mcp/blob/4e948e7ba258d1c1aae3dd0634c7c9e4d5f7be40/src/local.ts)和[网易云网页版](https://music.163.com/)。调用只包含数字曲号和固定操作，不共享登录信息，不记录为 LISN 内部播放。外部客户端接管后由其控制进度和歌词。
+- 具体的[上游文件与采用范围](SOURCE_REVIEW.md)和[回归方法](PLAYBACK.md)。
 
 ## 播放能力和验证范围
 
@@ -9,9 +16,9 @@ Windows 0.3.0 · 2027 年 1 月 2 日
 | 本地曲库 | 本人添加的音频文件及下载目录。可在设置中关闭同曲优先。 | MP3、FLAC 解码和进度通过。读取曲名、歌手、专辑和时长，拒绝版本不明确的匹配。 |
 | [Navidrome](https://www.navidrome.org/docs/developers/subsonic-api/) | 连接用户拥有的服务。支持播放器密钥或账号。不会自动搜索局域网。 | 在隔离的 Navidrome 0.66.0 服务中用合成音验证登录、检索、歌单请求、HTTP 206 串流、FLAC 解码、唯一同曲匹配和断开撤销。没有连接个人服务器。 |
 | [Audius](https://api.audius.co/v1) | 官方公开目录，实际权限与地区由服务决定。拒绝受限记录，不提供下载。 | 公开检索及曲目详情返回 HTTP 200，实测从元数据生成临时播放票据。解码使用本地测试音，没有拉取外部作品。 |
-| 播放脚本 | [星澜 v4.0.2](https://github.com/pdone/lx-music-source/tree/d078706ccc26956d9141044c6e5195ba8e833958/xinglan) | 已有酷我曲目的 FLAC 起播、进度推进和后续范围读取记录。另用本地测试音与模拟响应验证酷我、网易云、QQ 和酷狗四种编号路径。 |
+| 播放脚本 | [星澜 v4.0.2](https://github.com/pdone/lx-music-source/tree/d078706ccc26956d9141044c6e5195ba8e833958/xinglan) | 有过有效的 FLAC 范围读取，也遇到标称 FLAC 实为短 MPEG 的情况。旧记录不保证当前可用。另用本地测试音与模拟响应验证酷我、网易云、QQ 和酷狗四种编号路径。 |
 | 检索、封面和歌词 | [网易云与 QQ 的社区插件](https://github.com/hebijunge/musicfree-plugins/tree/aad878533c74a8cd5a0da29e20ff8e8d3740eef5/plugins) | 匿名声道测试词分别返回 3 条和 10 条可匹配记录。已核对平台原始编号和官网链接。这两项不能锁定为播放源。 |
-| 我的网易云 | [NeteaseCloudMusicApi-Restored](https://github.com/CidneyAurum/NeteaseCloudMusicApi-Restored/tree/0c5914602b9b921b52f30e0ff88dc7a318654eae) | 匿名检索和扫码等待状态已联通。真实账号授权后的播放和下载未实测，已用合成音频及独立模拟的服务响应检查权限、解码与流式保存。 |
+| 我的网易云 | [NeteaseCloudMusicApi-Restored](https://github.com/CidneyAurum/NeteaseCloudMusicApi-Restored/tree/0c5914602b9b921b52f30e0ff88dc7a318654eae) | 匿名检索、扫码等待及已有会话核验已联通。实测一次播放授权返回 -460，没有取得音频。分开用合成信号和模拟响应检查授权分支、解码和保存。 |
 | 官网页面 | [网易云音乐](https://music.163.com/) 和 [QQ 音乐](https://y.qq.com/) | 两个独立的网页会话均显示登录入口，无法访问 LISN 的原生桥接接口。未进行账号登录或商业曲目整曲试听。 |
 
 打开「音源」，按需启用星澜和两个检索插件。首次下载校验固定版本与 SHA-256，后续启动继续检查缓存。旧版中已经关闭的入选项不会自动开启。移出清单的内置项不再执行或参与锁定，自定义脚本、HTTP 模板和歌单保留。咪咕不出现在新检索、平台筛选或播放计划中，旧歌单中的其他平台记录仍可使用。
@@ -28,7 +35,7 @@ QQ 保持独立官网入口。搜索结果中的平台标签、全屏播放器�
 
 ## 星澜如何换源
 
-这次核对的脚本由 [pdone 仓库分发](https://github.com/pdone/lx-music-source/blob/56851201700bd204082931260071c4ea0bc3fd3c/xinglan/latest.js)。脚本声明的项目主页是占位地址，未找到可独立核实的原作者仓库。对照了 [LX 的平台搜索实现](https://github.com/lyswhut/lx-music-desktop/tree/master/src/renderer/utils/musicSdk) 和 [MusicFree 插件](https://github.com/hebijunge/musicfree-plugins)。未修改第三方脚本，也没有加入公共账号。
+这次核对的脚本由 [pdone 仓库分发](https://github.com/pdone/lx-music-source/blob/d078706ccc26956d9141044c6e5195ba8e833958/xinglan/latest.js)。脚本声明的项目主页是占位地址，未找到可独立核实的原作者仓库。对照了 [LX 的平台搜索实现](https://github.com/lyswhut/lx-music-desktop/tree/master/src/renderer/utils/musicSdk) 和 [MusicFree 插件](https://github.com/hebijunge/musicfree-plugins)。未修改第三方脚本，也没有加入公共账号。
 
 | 对照项目 | 0.1.11 | 0.1.12 |
 | --- | --- | --- |

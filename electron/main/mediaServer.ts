@@ -1,8 +1,9 @@
 import http from 'node:http'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
+import { rescueFlac,type FileIdentity } from './localFlac'
 import { UA } from './sources/spi'
-import { noticeResponse, type MediaIdentity } from '../../shared/mediaValidation'
+import { noticeResponse, mediaFormat, type MediaIdentity } from '../../shared/mediaValidation'
 
 export interface MediaServerOptions {
   onDiagnostic?: (message: string) => void
@@ -20,6 +21,9 @@ interface MediaTicket extends MediaIdentity {
   total?: number
   validator?: string
   mime?: string
+  format?: string
+  original?:FileIdentity
+  wave?:Buffer
   failure?: 'network' | 'format' | 'notice'
 }
 class InvalidMedia extends Error {}
@@ -94,6 +98,7 @@ export class MediaServer {
   private readonly options: Required<MediaServerOptions>
   port = 0
   private tickets = new Map<string, MediaTicket>()
+  private repair?:{source:string;abort:AbortController;token?:string}
 
   constructor(options: MediaServerOptions = {}) {
     this.options = { onDiagnostic: () => {}, headerTimeoutMs: 3800, stallTimeoutMs: 6500, maxAttempts: 2, retryDelayMs: 150, ...options }
@@ -120,8 +125,15 @@ export class MediaServer {
   // 只接受本进程签发的临时地址，不把上游 URL、文件路径或歌单拼进本地请求。
   private issue(target: string, local: boolean, requestId?: string, media?: MediaIdentity): string {
     const now = Date.now()
-    for (const [k, t] of this.tickets) if (now - t.lastUse > 12 * 3600_000) this.tickets.delete(k)
-    while (this.tickets.size >= 64) this.tickets.delete(this.tickets.keys().next().value!)
+    for (const [k, t] of this.tickets) if (now - t.lastUse > 12 * 3600_000) {
+      this.tickets.delete(k)
+      if(this.repair?.token===k)this.dropRecovery()
+    }
+    while (this.tickets.size >= 64) {
+      const expired=this.tickets.keys().next().value!
+      this.tickets.delete(expired)
+      if(this.repair?.token===expired)this.dropRecovery()
+    }
     const token = randomUUID()
     this.tickets.set(token, { ...media, target, local, lastUse: now, id: requestId?.replace(/[^a-z0-9-]/gi, '').slice(0, 40) || token.slice(0, 8) })
     return 'http://127.0.0.1:' + this.port + '/media/' + token
@@ -135,9 +147,55 @@ export class MediaServer {
 
   localUrlFor(filePath: string): string { return this.issue(filePath, true) }
 
+  private token(url:string):string|undefined{
+    const prefix='http://127.0.0.1:'+this.port+'/media/'
+    if(typeof url==='string'&&url.startsWith(prefix))return url.slice(prefix.length)
+  }
+
+  dropRecovery(url?:string){
+    const task=this.repair
+    if(!task)return
+    if(url!==undefined && url!==task.source && (!task.token || this.token(url)!==task.token))return
+    this.repair=undefined
+    task.abort.abort()
+    if(task.token)this.tickets.delete(task.token)
+  }
+
+  /** Keep only the active song's recovery buffer. Never accept a renderer-supplied filesystem path. */
+  async recoverLocal(url:string,authorize:(path:string)=>string) {
+    const token=this.token(url)
+    const old=token&&this.tickets.get(token)
+    if(!old || !old.local || old.wave || !old.original || !/\.flac$/i.test(old.target) ||
+      Date.now()-old.lastUse>12*3600_000 || authorize(old.target)!==old.target)return
+    this.dropRecovery()
+    const task:NonNullable<MediaServer['repair']>={source:url,abort:new AbortController()}
+    this.repair=task
+    try{
+      const result=await rescueFlac(old.target,old.original,task.abort.signal)
+      if(!result || this.repair!==task || task.abort.signal.aborted || authorize(old.target)!==old.target)return
+      const next=this.localUrlFor(old.target)
+      task.token=this.token(next)!
+      const copy=this.tickets.get(task.token)!
+      copy.original=old.original
+      copy.wave=result.wave
+      copy.format='PCM'
+      this.options.onDiagnostic('local-recovery missingMs='+result.missingMs+' warnings='+result.errors)
+      return {streamUrl:next,missingMs:result.missingMs}
+    }finally{
+      if(this.repair===task&&!task.token)this.dropRecovery()
+    }
+  }
+
   revokeProvider(providerId:string) {
     for (const [key,ticket] of this.tickets) if(ticket.providerId===providerId)this.tickets.delete(key)
     for (const [client,ticket] of this.clients) if(ticket.providerId===providerId)client.abort()
+  }
+
+  formatFor(streamUrl:string):string|undefined {
+    const prefix='http://127.0.0.1:'+this.port+'/media/'
+    if(!streamUrl.startsWith(prefix))return
+    const item=this.tickets.get(streamUrl.slice(prefix.length))
+    return item && !item.failure ? item.format??mediaFormat(item.mime??'') : undefined
   }
 
   failureFor(streamUrl: string): MediaTicket['failure'] {
@@ -159,9 +217,14 @@ export class MediaServer {
     if (ticket.local) {
       const p = ticket.target
       if (!/\.(mp3|flac|lrc|wav|ogg|opus|aac|m4a)$/i.test(p) || !fs.existsSync(p)) { res.writeHead(404); res.end(); return }
-      const stat = fs.statSync(p)
-      if (!stat.isFile()) { res.writeHead(404); res.end(); return }
-      const ext=p.split('.').pop()!.toLowerCase()
+      const source=fs.lstatSync(p)
+      if (!source.isFile()) { res.writeHead(404); res.end(); return }
+      if(ticket.original && (ticket.original.size!==source.size || ticket.original.mtimeMs!==source.mtimeMs)) {
+        res.writeHead(409);res.end();return
+      }
+      ticket.original??={size:source.size,mtimeMs:source.mtimeMs}
+      const stat=ticket.wave?{size:ticket.wave.length}:source
+      const ext=ticket.wave?'wav':p.split('.').pop()!.toLowerCase()
       const ctype=({flac:'audio/flac',wav:'audio/wav',ogg:'audio/ogg',opus:'audio/ogg',aac:'audio/aac',
         m4a:'audio/mp4',lrc:'text/plain; charset=utf-8'} as Record<string,string>)[ext] ?? 'audio/mpeg'
       let start = 0; let end = stat.size - 1
@@ -177,6 +240,7 @@ export class MediaServer {
       if (req.headers.range) headers['Content-Range'] = 'bytes ' + start + '-' + end + '/' + stat.size
       res.writeHead(req.headers.range ? 206 : 200, headers)
       if (req.method === 'HEAD' || !stat.size) { res.end(); return }
+      if(ticket.wave){res.end(ticket.wave.subarray(start,end+1));return}
       const file = fs.createReadStream(p, { start, end })
       const cancel = () => file.destroy()
       res.once('close', cancel)
@@ -256,7 +320,10 @@ export class MediaServer {
           const contentLength = rawLength !== null && /^\d+$/.test(rawLength) && Number.isSafeInteger(Number(rawLength)) ? Number(rawLength) : undefined
           const total = contentRange ? contentRange.total : contentLength
           const file = new URL(upstream.url || url).pathname + ' ' + (upstream.headers.get('content-disposition') ?? '')
-          if (noticeResponse(ticket, mime, total, file)) throw new InvalidMedia('notice')
+          if (noticeResponse(ticket, mime, total, file)) {
+            diagnostic('rejected-before-body type='+ (mediaFormat(mime)??'unknown')+' total='+(total??'?')+' expectedMs='+(ticket.expectedMs??'?'))
+            throw new InvalidMedia('notice')
+          }
           if (ticket.total !== undefined && total !== undefined && ticket.total !== total) throw new InvalidMedia('length-changed')
           if (contentLength === 0) throw new InvalidMedia('empty')
           if (contentRange && contentLength != null && contentLength !== contentRange.end - contentRange.start + 1) throw new InvalidMedia('range-length')
@@ -312,6 +379,7 @@ export class MediaServer {
             }
             let value = chunk.value
             if (!sent && !baseOffset && !skip) {
+              ticket.format=mediaFormat(mime,value)
               const head = Buffer.from(value.subarray(0, 128)).toString('utf8').trimStart()
               if (/^(?:<!doctype|<html|<head|<body|<\?xml|\{\s*"|\[\s*\{)/i.test(head)) throw new InvalidMedia('non-audio-body')
             }
@@ -356,6 +424,7 @@ export class MediaServer {
   }
 
   stop(): void {
+    this.dropRecovery()
     this.tickets.clear()
     for (const client of this.clients.keys()) client.abort(new Error('media server stopped'))
     this.server?.close()

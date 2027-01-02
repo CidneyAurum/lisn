@@ -1,7 +1,7 @@
 // Isolated tests. Account, playlists, permissions and download are local fixtures.
 // Opt-in live mode only requests a fresh, unscanned login key and anonymous
 // metadata for a channel test. Never print or save the code or account response.
-const { app, session } = require('electron')
+const { app, session, shell } = require('electron')
 const fs = require('node:fs')
 const path = require('node:path')
 const os = require('node:os')
@@ -11,16 +11,21 @@ const home=fs.mkdtempSync(path.join(os.tmpdir(),'lisn-ncm-check-'))
 const root=process.env.LISN_QA_ASAR||path.join(__dirname,'..')
 const runtime=path.join(root,'out/main/netease-api.cjs')
 const live=process.env.LISN_QA_NETEASE==='1'
+const handoffs=[]
+const intercept=async url=>{handoffs.push(url)}
+shell.openExternal=intercept
+assert.equal(shell.openExternal,intercept)
 app.setPath('userData',home)
 app.setPath('sessionData',home)
 app.commandLine.appendSwitch('mute-audio')
 delete process.env.ELECTRON_RENDERER_URL
 delete process.env.GLASS_DEBUG_SHOT
-const tone=fs.readFileSync(path.resolve(__dirname,'../../qa-local/tones/LISN - Tone 40.flac'))
+const tone=fs.readFileSync(path.join(process.env.LISN_QA_TONES||path.resolve(__dirname,'../../qa-local/tones'),'LISN - Tone 40.flac'))
 fs.writeFileSync(path.join(home,'settings.json'),JSON.stringify({downloadDir:home,autoCheckUpdates:false,quality:'flac',lyricLanguage:'both'}))
 const calls=[],requests=[],site='https://fake.music.126.net/'
 const sample = {id:98123456,name:'Test signal',ar:[{name:'LISN QA'}],al:{name:'Offline set'},dt:40000}
-const many=Array.from({length:53},(_,i)=>({...sample,id:sample.id+i,name:i===0?'Test signal':'测试信号 '+(i+1)}))
+let restricted=true
+const many=Array.from({length:171},(_,i)=>({...sample,id:sample.id+i,name:i===0?'Test signal':'测试信号 '+(i+1)}))
 const ok=body=>({status:200,body:{code:200,...body}})
 const approved=site+'play'
 const offline=site+'download'
@@ -32,13 +37,14 @@ const fixture=async(name,data,options)=>{
   if (options.website) {assert.equal(typeof options.webFetch,'function');return ok({data:{account:null,profile:null}})}
   assert.equal(data.cookie.MUSIC_U,'mock-session-sentinel')
   if (name==='login_status')return ok({data:{account:{id:21},profile:{nickname:'LISN QA'}}})
-  if (name==='user_playlist')return ok({playlist:[{id:33,name:'Test collection',trackCount:53}],more:false})
+  if (name==='user_playlist')return ok({playlist:[{id:33,name:'Test collection',trackCount:171}],more:false})
   if (name==='playlist_track_all')return ok({songs:[sample]})
   if (name==='playlist_detail')return ok({playlist:{trackIds:many.map(v=>({id:v.id}))}})
   if (name==='song_detail')return ok({songs:many.filter(v=>data.ids.split(',').includes(String(v.id))).reverse()})
   if (name==='likelist')return ok({ids:[sample.id]})
   if (name==='user_cloud')return ok({count:1,data:[{simpleSong:sample}]})
   if (name==='cloudsearch')return ok({result:{songs:[sample],songCount:1}})
+  if (name==='song_url_v1' && restricted)throw {status:400,body:{code:-460}}
   if (name==='song_url_v1')return ok({data:[{code:200,id:sample.id,url:approved,type:'flac'}]})
   if (name==='song_download_url_v1')return ok({data:{code:200,id:sample.id,url:offline,type:'flac'}})
   if (name==='lyric')return ok({lrc:{lyric:'[00:00]TEST 01\n[00:05]TEST 02'},tlyric:{lyric:'[00:00.20]测试一\n[00:05.12]测试二'}})
@@ -176,11 +182,35 @@ async function inspect(){
  await until("document.body.innerText.includes('Test signal')",'tracks')
  await picture('tracks')
  assert.equal(await run("document.querySelectorAll('.cloud-view .song-row').length"),50)
+ assert(await run("S().setPinnedSource('account:netease')"))
+ await run("window.startCount=0; __audio.addEventListener('playing',()=>startCount++);true")
  await click('.play-all')
- await until("S().queue.length===53 && S().queueIdx===0",'play all pages')
+ await until("S().queue.length===171 && S().queueIdx===0",'play all pages')
  assert.deepEqual(await run("S().queue.map(s=>s.origins[0].songId)"),many.map(v=>String(v.id)))
  assert.equal(calls.filter(n=>n==='playlist_detail').length,1)
- console.log('PASS 网易云 53 首歌单跨页排回原顺序，完整队列仅请求一次索引')
+ console.log('PASS 网易云 171 首测试歌单跨页排回原顺序，完整队列仅请求一次索引')
+ await until("S().stage==='failed'&&S().error?.includes('-460')&&document.querySelector('.retry-once')",'service refusal')
+ assert(await run("S().queueIdx===0&&!S().playing&&__audio.paused&&!__audio.src&&startCount===0&&S().pinnedSourceId==='account:netease'"))
+ assert.equal(requests.length,0)
+ assert(await run('glass.netease.state().then(s=>s.connected&&s.verified)'))
+ await picture('service-refusal')
+ assert.equal(handoffs.length,0)
+ if(await run('glass.cloudMusicInstalled()')){
+   await click('.cloud-client')
+   await until("!document.querySelector('.cloud-client')?.disabled",'handoff')
+   assert.equal(handoffs.length,1)
+   assert.equal(handoffs[0],'orpheus://'+Buffer.from(JSON.stringify({type:'song',id:String(sample.id),cmd:'play',channel:'webset'})).toString('base64'))
+   assert(await run("S().stage==='failed'&&__audio.paused&&S().queueIdx===0&&startCount===0"))
+   console.log('PASS 已识别官方客户端处理器，捕获并核对系统调用，未启动外部程序，未计为内部起播')
+ }
+ const layout=await run("(()=>{const p=document.querySelector('.deck .playback-error');return {overflow:p.scrollHeight-p.clientHeight,cross:p.getBoundingClientRect().bottom-document.querySelector('.deck .timeline').getBoundingClientRect().top}})()")
+ assert(layout.overflow<=1 && layout.cross<=1)
+ restricted=false
+ await run("[...document.querySelectorAll('.playback-error button')].find(b=>b.textContent.includes('重试')).click();true")
+ await until("S().playing&&__audio.currentTime>12.3&&__audio.webkitAudioDecodedByteCount>0&&startCount===1",'recovered queue',18000)
+ assert(await run("S().queueIdx===0&&S().queue.length===171&&S().current.key===S().queue[0].key&&S().pinnedSourceId==='account:netease'"))
+ console.log('PASS 模拟 -460 保持账号和 171 首队列，未请求媒体，解除模拟错误后重试只起播一次，已过 12 秒')
+ await picture('service-recovered')
  await until("S().playing && S().resolveInfo?.providerId==='account:netease' && __audio.currentTime>1 && __audio.webkitAudioDecodedByteCount>0",'real local decoding')
  await run("localStorage.setItem('lisn:motion','off');S().pause();S().setFullPlayer(true);true")
  await until("document.querySelector('.lrc-translation')?.innerText==='测试一'",'translated line')

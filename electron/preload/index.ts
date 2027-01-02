@@ -73,6 +73,7 @@ const api = {
   cancelResolve: (id: string) => ipcRenderer.send('media:cancel', id),
   recoverLocal: (url:string)=>ipcRenderer.invoke('media:local-recover',url),
   releaseLocal: (url:string)=>ipcRenderer.send('media:local-release',url),
+  trackChoices: (song:unknown)=>ipcRenderer.invoke('media:choices',song),
   streamFormat: (url:string) => ipcRenderer.invoke('media:format',url),
   streamFailure: (url: string) => ipcRenderer.invoke('media:failure', url),
   playbackReport: (report: unknown) => ipcRenderer.send('media:report', report),

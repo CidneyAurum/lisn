@@ -7,6 +7,7 @@ import { getAudio,useStore } from '../stores/store'
 import { Sleeve } from './Sleeve'
 import { chooseMusic,clock,useClock } from './useSession'
 import { LikeButton } from '../components/LikeButton'
+import { TrackSources } from '../components/TrackSources'
 import { PlaybackFeedback } from '../components/PlaybackFeedback'
 import type { Show } from './usePerformance'
 
@@ -111,6 +112,7 @@ export function Deck({show}:{show:Show}){
   const [lyrics,setLyrics]=useState(false)
   return <aside className={'deck'+(queueOpen?' queue-expanded':'')} aria-label="播放台">
     <div className="deck-top"><span><AudioLines size={17}/>{queueOpen?'播放队列':'正在播放'}</span>
+      <div className="spacer"/>{current&&<TrackSources key={current.key} song={current}/>}
       <button className="icon-btn" title={queueOpen?'收起队列':'沉浸播放'} onClick={()=>queueOpen?useStore.setState({queueOpen:false}):setFullPlayer(true)}>
         {queueOpen?<X/>:<Expand/>}
       </button>

@@ -1,7 +1,7 @@
 {
   "name": "lisn",
   "productName": "LISN",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "聆 LISN · 桌面音乐播放器与同步歌词演出",
   "main": "out/main/index.js",
   "author": "glass-music",

@@ -73,6 +73,7 @@ interface AppState extends PlayerState {
   sleepTimerAt: number | null
   setSleepTimer: (minutes: number) => void
   releaseNetEase: (provider?:string) => void
+  playVersion:(choice:import('../../shared/playback').TrackChoice)=>void
   retryPlayback: (once?:boolean) => void
   pause: () => void
   playLocalFile: (filePath: string, name: string, artist: string) => Promise<void>
@@ -368,6 +369,7 @@ export const useStore = create<AppState>((set, get) => ({
     if (s) { const nextSettings = { ...s, playMode: next }; set({ settings: nextSettings }); void window.glass.patchSettings({ playMode: next }) }
   },
   releaseNetEase: provider => playback.releaseNetEase(provider),
+  playVersion: choice=>playback.playVersion(choice),
   retryPlayback: once => playback.retry(once),
   pause: () => playback.pause(),
   /** 本地文件播放:更新 current(此前遗漏导致歌词/封面串到上一首在线歌曲) */

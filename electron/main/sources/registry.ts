@@ -1,6 +1,6 @@
 import { AUDIUS,DISK,NAV,CatalogError,nativeCollection } from '../../../shared/collections'
 import type { Libraries } from '../collections'
-import { routeKey } from '../../../shared/playback'
+import { routeKey,type VersionChoice } from '../../../shared/playback'
 import { NETEASE_ID } from '../../../shared/netease'
 import { AccountError, type NeteaseAccount } from '../neteaseAccount'
 import { platformId } from '../../../shared/trackIdentity'
@@ -256,9 +256,92 @@ export class SourceRegistry {
     return interruptible(signal,()=>pending).catch(()=>consistentDuration(ready))
   }
 
+  /** Build a list of distinct recordings, never a list of untested playback URLs. */
+  private catalogEligible(song:Song){
+    return !song.key.startsWith('local:') && !!song.name && !!song.artist && song.artist!=='未知歌手' &&
+      song.origins.length>0 && song.origins.every(o=>o.providerId!==NETEASE_ID && ['kw','tx','wy','kg'].includes(o.platform))
+  }
+
+  private async publicVersion(song:Song,p:SourceProvider,platform:string) {
+    if(!this.catalogEligible(song) || !p.search || !p.caps.metadataOnly || p.health.status==='disabled' ||
+      p.id!=='mf:sub-'+platform || !['wy','tx'].includes(platform) || (!song.durationMs && !song.album))return
+    const rows=await this.catalogRows(song,p)
+    const origin=exactVersion(song,rows,platform)
+    if(!origin || origin.providerId!==p.id)return
+    const ids=song.origins.filter(o=>o.platform===platform).map(platformId).filter(Boolean)
+    if(ids.length && !ids.includes(platformId(origin)))return
+    const row=rows.find(hit=>hit.origins.includes(origin))
+    if(!row?.durationMs || row.durationMs<=0 || !Number.isFinite(row.durationMs))return
+    return {origin,ms:row.durationMs}
+  }
+
+  async choices(song:Song):Promise<VersionChoice[]> {
+    const out:VersionChoice[]=[]
+    if(!song || !Array.isArray(song.origins) || song.key.startsWith('local:'))return out
+    const providers=this.providers.filter(p=>p.health.status!=='disabled')
+    const cloud=song.origins.some(o=>o.providerId===NETEASE_ID)
+    const native=nativeCollection(song)
+    const active=(id:string)=>providers.find(p=>p.id===id)
+    const add=(id:string,platform:string,kind:VersionChoice['kind'],matched:boolean)=>{
+      const entry=active(id)
+      if(!entry || out.some(v=>v.providerId===id&&v.platform===platform))return
+      const recentProblem=id===XINGLAN?(this.recentShort.get(platform)??0)>Date.now():
+        (entry.health.lastPlaybackFailure??0)>(entry.health.lastPlaybackOk??0)
+      out.push({providerId:id,platform,name:entry.name,kind,matched,recentProblem})
+    }
+    if(this.collections && await interruptible(AbortSignal.timeout(700),()=>this.collections!.local.match(song)).catch(()=>undefined))
+      add(DISK,'disk','library',true)
+    if(cloud){add(NETEASE_ID,'wy','account',false);return out}
+    if(native?.providerId===NAV){add(NAV,'nav','library',false);return out}
+    if(native?.providerId===AUDIUS)add(AUDIUS,'audius','library',false)
+    if(!this.catalogEligible(song))return out
+    const platforms=new Set(song.origins.filter(o=>!!platformId(o)).map(o=>o.platform))
+    const versions=await Promise.all(['wy','tx'].map(async platform=>{
+      const p=active('mf:sub-'+platform)
+      if(!p)return
+      const match=await this.publicVersion(song,p,platform).catch(()=>undefined)
+      return match && {p,platform}
+    }))
+    if(platforms.has('wy')||versions.some(v=>v?.platform==='wy'))add(NETEASE_ID,'wy','account',!platforms.has('wy'))
+    for(const platform of platforms){
+      for(const p of providers)if(!p.caps.metadataOnly && !['catalog','account','musicfree-plugin'].includes(p.kind) &&
+        p.caps.platforms.includes(platform as any))add(p.id,platform,'extension',false)
+    }
+    for(const v of versions){
+      if(!v)continue
+      const {platform,p}=v
+      if(active(XINGLAN)?.caps.platforms.includes(platform as any))add(XINGLAN,platform,'extension',!platforms.has(platform))
+      if(this.mf && !(platform==='wy' && this.account?.state().connected))add(p.id,platform,'musicfree',true)
+    }
+    return out
+  }
+
+  /** Explicit, public-only MusicFree request. Credentials, private items and downloads stay out. */
+  private async tryPlugin(song:Song,quality:string,opts:ResolveOptions,deadline:number):Promise<Resolution>{
+    const key=opts.choice!
+    const p=this.providers.find(v=>v.id===key.providerId)
+    const refuse=()=>new ResolveError('未获得已授权的完整音频')
+    if(!p || !this.mf || opts.download || opts.standby || opts.pinnedProviderId!==p.id ||
+      opts.excludeProviders?.includes(p.id) || opts.exclude?.length || opts.resources?.length ||
+      !this.catalogEligible(song) || (key.platform==='wy'&&this.account?.state().connected))throw refuse()
+    const signal=AbortSignal.any([AbortSignal.timeout(Math.max(1,Math.min(6500,deadline-Date.now()))),...opts.signal?[opts.signal]:[]])
+    try{
+      const match=await interruptible(signal,()=>this.publicVersion(song,p,key.platform))
+      if(!match)throw refuse()
+      const url=await interruptible(signal,()=>this.mf!.tryPublicTrack(match.origin,quality))
+      if(!url || this.invalidMedia.has(resourceId(url)))throw refuse()
+      return {url,providerId:p.id,platform:key.platform,resourceId:resourceId(url),quality,expectedMs:match.ms}
+    }catch{opts.signal?.throwIfAborted();throw refuse()}
+  }
+
   async resolveUrl(song: Song, quality: string, opts: ResolveOptions = {}): Promise<ResolveResult> {
     const deadline=resolveDeadline(opts)
     opts.signal?.throwIfAborted()
+    if(opts.choice){
+      if(!opts.pinnedProviderId || opts.choice.providerId!==opts.pinnedProviderId || opts.choice.platform==='mg' ||
+         opts.download || opts.standby)throw new ResolveError('该来源不可用')
+      if(opts.choice.providerId.startsWith('mf:sub-'))return this.tryPlugin(song,quality,opts,deadline)
+    }
     let expectedMs=await this.fillMissingDuration(song,opts,deadline)
     opts.signal?.throwIfAborted()
     const enriched=expectedMs && song.durationMs!==expectedMs?{...song,durationMs:expectedMs}:song
@@ -438,7 +521,7 @@ export class SourceRegistry {
       return result
     }
     if(accountFailure)throw accountFailure
-    if (opts.standby) throw new ResolveError('无备用候选')
+    if(opts.standby) throw new ResolveError('无备用候选')
     if (opts.pinnedProviderId) throw new ResolveError('锁定音源解析失败', 'manual-blocked')
     opts.signal?.throwIfAborted()
     // 兼容旧歌单，只匹配同名、同主唱且时长相近的版本，不能用同名翻唱顶替。

@@ -108,3 +108,31 @@ input[type=range]:disabled::-webkit-slider-thumb{display:none}
 .queue-content.expanded .queue-item>span{max-width:100%}
 .deck .playback-error{font-size:12px;color:#ad324e}
 .deck .playback-error button svg{width:14px;height:14px}
+
+.track-sources{display:inline-flex;align-items:center;gap:5px;font-size:12px;background:var(--soft);color:var(--accent);border-radius:14px;padding:4px 9px;white-space:nowrap}
+.track-sources:hover{background:var(--accent);color:white}
+.track-picker{position:fixed;inset:0;margin:auto;border:0;padding:0;color:var(--ink);background:var(--surface);width:min(438px,86vw);max-height:86vh;overflow:auto;box-shadow:0 25px 90px #23164138;border-radius:20px;line-height:1.5;font-size:14px;font-weight:400}
+.track-picker::backdrop{background:#211b3955;backdrop-filter:blur(4px)}
+.track-picker section{padding:22px 25px}
+.track-picker :is(header,footer,p,.track-picked,.source-choice,summary,label){display:flex;align-items:center;gap:9px}
+.track-picker header,.source-choice small,.track-picker footer{justify-content:space-between}
+.track-picker h3{font-size:19px;margin:0}
+.track-picker h4{font-size:12px;margin:18px 0 7px;font-weight:550;color:var(--muted)}
+.track-picked{border-radius:12px;background:var(--soft);padding:12px 15px;color:var(--accent);margin:12px 0}
+.track-picked div{min-width:0}
+.track-picked strong,.track-picked small{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.track-picked small{font-size:12px}
+.track-picker p{color:var(--muted);font-size:12px;margin:12px 0;line-height:1.65}
+.source-choice{width:100%;padding:10px 13px;text-align:left;color:var(--ink)}
+.source-choice small{margin-left:auto;color:var(--muted)}
+.source-choice:enabled:hover{background:var(--soft)}
+.source-choice+.source-choice{border-top:1px solid var(--line)}
+.source-choice svg,.source-privacy svg{color:var(--accent)}
+.source-choice small.problem{color:var(--danger)}
+.choice-group{border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.track-picker .mf-attempt{margin-top:14px;font-size:12px}
+.mf-attempt summary{cursor:pointer;font-weight:550;padding:6px 0;color:var(--accent)}
+.mf-attempt[open] summary svg{transform:rotate(90deg)}
+.mf-attempt label{margin-bottom:10px;cursor:pointer}
+.mf-attempt input{accent-color:var(--accent);width:14px;height:14px;appearance:auto}
+.track-picker footer{margin-top:19px;flex-wrap:wrap}

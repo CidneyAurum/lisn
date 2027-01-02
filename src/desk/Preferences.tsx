@@ -104,7 +104,7 @@ export function Preferences({sourcesOnly=false}:{sourcesOnly?:boolean}){
         <Pin size={19}/><span><b>{p.name}</b><small>{p.health.lastPlaybackOk && p.health.lastPlaybackOk>(p.health.lastPlaybackFailure??0)?'本次会话有播放记录':
           p.health.lastPlaybackFailure?'上次起播失败':'尚无播放记录'}</small></span><i/></button>)}
     </div>
-    <p className="hint">星澜为一个播放扩展。网易云与 QQ 的检索扩展仅提供曲目信息。网页播放由官网控制。</p>
+    <p className="hint">点播放台的「本曲来源」可单独选版。星澜的各平台共享一个扩展。MusicFree 默认用于检索，单曲授权检查需手动确认。</p>
     <div className="official-actions"><OfficialButton target={{site:'wy'}}/><OfficialButton target={{site:'tx'}}/></div>
     <h3 className="section-title"><ShieldCheck size={17}/>扩展与检索</h3>
     <p className="hint">启用后下载固定版本、核对摘要并运行第三方脚本。检索命中不代表可以播放，仅使用你有权访问的服务。</p>
@@ -122,7 +122,7 @@ export function Preferences({sourcesOnly=false}:{sourcesOnly?:boolean}){
     {busy?<div className="hint"><Loader2 className="spin" size={16}/>正在处理…</div>:note&&<p role="status" className="hint">{note}</p>}
     <div className="prefs-block">
     {scripts.map(row=><div className="setting" key={row.key}><div><b>{row.name}</b>
-      <p>{row.family==='mf'?'MusicFree · 仅检索和歌词':row.family.toUpperCase()+' · 播放'} · {!row.enabled?'已关闭':row.loaded?'已加载':'加载失败'}</p></div>
+      <p>{row.family==='mf'?'MusicFree · 默认检索和歌词':row.family.toUpperCase()+' · 播放'} · {!row.enabled?'已关闭':row.loaded?'已加载':'加载失败'}</p></div>
       {'canRollback' in row&&row.canRollback&&<button className="icon-btn" title="回退" disabled={!!busy} onClick={()=>void job('回退',()=>api.rollbackSource(row.key))}><RotateCcw/></button>}
       <button className="switch" role="switch" aria-label={'启用'+row.name} aria-checked={!!row.enabled} disabled={!!busy}
         onClick={()=>void job(row.key,async()=>{await (row.family==='lx'?api.setLxEnabled:row.family==='mf'?api.setMfEnabled:api.setHttpEnabled)(row.id,!row.enabled)})}/>

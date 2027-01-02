@@ -9,6 +9,14 @@
 - 每日[连通性检查](https://github.com/pdone/lx-music-source/blob/d078706ccc26956d9141044c6e5195ba8e833958/probe.py#L320-L389)和[逐曲探测](https://github.com/pdone/lx-music-source/blob/d078706ccc26956d9141044c6e5195ba8e833958/tools/playback-probe/README.md)是两套工具。未运行涉及提取外部音乐的探测。未找到可独立核实的星澜原作者仓库，这里引用的是实际加载脚本的分发仓库。
 - LISN 在[媒体代理](electron/main/mediaServer.ts)验证完整资源长度与实际类型，在[候选管理](electron/main/sources/registry.ts)补齐旧曲时长并排除坏响应，在[播放器](src/player/playbackController.ts)等元数据就绪后再次检查。持续推进与最近播放分开统计。
 
+### 为什么看起来有三个候选，实际只发出了两个请求
+
+酷我 FLAC 的首批三个候选里，[第二个的音质枚举](https://github.com/pdone/lx-music-source/blob/d078706ccc26956d9141044c6e5195ba8e833958/xinglan/latest.js#L1170-L1223)不含 FLAC，会在调用网络之前退出。首批两个实际请求都没返回可用地址后，才进入脚本标记的[酷我官方分支](https://github.com/pdone/lx-music-source/blob/d078706ccc26956d9141044c6e5195ba8e833958/xinglan/latest.js#L1224-L1238)。这说明同一次解析中的第三次请求有其特定含义。旧日志缺少响应与地址的一一对应关系，无法据此断言某个真实服务器发出了特定内容。
+
+0.3.1 及以前的宿主将每个请求截到 1.85 秒，并将本机中止也记为 408。用 2.35 秒才返回完整候选的隔离响应，能重现 408/408/200 和 403/408/200 两种顺序。0.3.2 的 [请求窗口](electron/main/sources/playbackResolver.ts)按剩余时间分配，保留插件更短的超时。单次请求最多 4.2 秒，整次点歌保持 12 秒预算。新测试中两组都采用了 2.35 秒的候选，没有发起第三次短响应请求。这个实验验证客户端的选择逻辑，不能证明上游目前能够返回完整曲目。
+
+「本曲来源」借鉴下表的单曲候选、失败排除与用户选择。查看 [候选识别](electron/main/sources/registry.ts)、[MusicFree 单曲接口](electron/main/sources/musicfree/manager.ts)、[单曲选择窗口](src/components/TrackSources.tsx)和[隔离回归](scripts/verify-fragments.cjs)。
+
 ## 逐项核对
 
 | 上游及固定版本 | 具体模块和结论 | LISN 的取舍 |
@@ -16,7 +24,7 @@
 | [maotoumao/MusicFree · sourceResolver.ts](https://github.com/maotoumao/MusicFree/blob/c7ba2797f5c0c4fb9582c9dfd2d8cb826053ad31/src/core/player/sourceResolver.ts) | 把原条目、质量和相似来源分开，在总时间内限制候选并合并重复查询。 | 旧记录的时长查找与同曲检索共用请求，超时不会延长整次点歌。 |
 | [maotoumao/MusicFreeDesktop · similarSource.ts](https://github.com/maotoumao/MusicFreeDesktop/blob/8d77826c94982742497439f6b0491177cd7464a6/src/renderer/mainWindow/core/trackPlayer/similarSource.ts) | 原来源失败后才查同曲，避免同一候选反复进入队列。 | 同曲切换保留当前曲、队列索引和播放位置，失败不跳到下一首。 |
 | [maotoumao/MusicFreePlugins · index.ts](https://github.com/maotoumao/MusicFreePlugins/blob/3fa57cf37c100f32ca96e9199c6b008e79db28c1/plugins/navidrome/index.ts) | 插件分别实现搜索和媒体请求，私人服务需要用户配置。 | 对照其 Navidrome 接口。LISN 用独立服务端适配器，账号凭证留在主进程。该仓库目录本身不提供通用网易云播放权限。 |
-| [hebijunge/musicfree-plugins · netease-source.plugin.js](https://github.com/hebijunge/musicfree-plugins/blob/0578fe1f0ab42d89a83b47ec4800191fce368b5b/plugins/netease-source.plugin.js) | MusicFree、LX、澜音和 Baka 是不同宿主格式。当前分发内容与 LISN 固定摘要分开核对。 | 只在断网测试中调用本机已启用版本的 getMediaSource。脚本向多处第三方请求，并有与星澜重合的主机。未确认独立媒体授权，保留检索、封面与歌词能力。 |
+| [hebijunge/musicfree-plugins · netease-source.plugin.js](https://github.com/hebijunge/musicfree-plugins/blob/0578fe1f0ab42d89a83b47ec4800191fce368b5b/plugins/netease-source.plugin.js) | MusicFree、LX、澜音和 Baka 是不同宿主格式。当前分发内容与 LISN 固定摘要分开核对。 | 只在断网测试中调用本机已启用版本的 getMediaSource。脚本向多处第三方请求，并有与星澜重合的主机。未确认独立媒体授权，默认只启用检索与歌词。0.3.2 增加显式单曲授权检查。 |
 | [lyswhut/lx-music-desktop · action.ts](https://github.com/lyswhut/lx-music-desktop/blob/bb3b3eff0b247b9ebe2ecc1d4e642d9420e7dcd9/src/renderer/core/player/action.ts) | 区分原始歌曲与换源后的播放对象，支持关闭进一步的换源。 | 同曲临时切换和保存默认锁定分开。换源时不改原始平台编号。 |
 | [lyswhut/lx-music-mobile · request.js](https://github.com/lyswhut/lx-music-mobile/blob/ab57ea2355a4509f3cd46d90b46f911a8b3cd1fb/src/core/init/userApi/request.js) | 网络超时使用取消信号中断请求。 | 对照暂停与切歌取消。仅核对移动端源码，本次没有变更移动端。 |
 | [pdone/lx-music-source · 4.0.2.js](https://github.com/pdone/lx-music-source/blob/d078706ccc26956d9141044c6e5195ba8e833958/xinglan/4.0.2.js) | 星澜分发脚本将地址缓存 20 分钟，普通酷我音质从多个后端竞速选地址。 | 核对了脚本内容、缓存键和回退顺序。实际媒体另行检查，坏地址排除，发生异常的星澜平台在自动模式下后移。 |

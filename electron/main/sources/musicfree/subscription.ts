@@ -43,6 +43,24 @@ export function matchSong(rows: Record<string,unknown>[], origin: SongOrigin, so
   return correct[0]
 }
 
+/** 单曲明确授权时也只接受对应平台的 HTTPS 媒体，拒绝试听、付费门槛和带凭据的响应。 */
+export function publisherStream(response:unknown,platform:string) {
+  if(!response || typeof response!=='object')return
+  const r=response as Record<string,unknown>
+  if(r.freeTrialInfo || r.trialInfo || r.trial || r.isTrial || r.preview || r.isPreview || r.canPlay===false ||
+     r.is_stream_gated || r.drm || r.encrypted || (r.code!==undefined && Number(r.code)!==200) ||
+     (r.headers && Object.keys(r.headers).some(k=>/^(authorization|proxy-authorization|cookie2?)$/i.test(k))))return
+  if(typeof r.url!=='string' || r.url.length>8192)return
+  try {
+    const url=new URL(r.url)
+    if(url.protocol!=='https:' || url.port || url.username || url.password || url.hash ||
+       /(?:^|[/_.-])(?:trial|preview|RS0\w*|sample)(?:[/_.-]|$)/i.test(url.pathname))return
+    const suffixes=platform==='tx'?['qqmusic.qq.com','stream.qqmusic.com']:
+       platform==='wy'?['music.126.net','music.163.net','music.163.com']:[]
+    if(suffixes.some(name=>url.hostname===name||url.hostname.endsWith('.'+name)))return url.href
+  }catch{/* 拒绝无法验证的地址。 */}
+}
+
 /** 同平台旧曲目的确定编号足以请求歌词，无需先把歌名和歌手发给检索服务。 */
 export function legacyLyricItem(origin: SongOrigin, song: Song) {
   if (song.key.startsWith('local:')) return

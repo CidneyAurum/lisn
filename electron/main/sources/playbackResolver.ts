@@ -14,19 +14,61 @@ export interface ResolveOptions extends Partial<PlaybackOptions> {
   perAttemptMs?: number
   skipPlatform?:string
   onAccountIssue?: (reason:string, code:number|undefined, fallback:boolean)=>void
-  onAttempt?: (info: {provider:string;platform:string;quality:string;outcome:string;elapsed:number;requests:number;statuses:number[]}) => void
+  onAttempt?: (info: {provider:string;platform:string;quality:string;outcome:string;elapsed:number;requests:number;statuses:number[];attempts:string[];winner?:string}) => void
 }
 export interface Attempt { p: SourceProvider; origin: SongOrigin; route: Route; song: Song;
   match?: (signal:AbortSignal) => Promise<SongOrigin | undefined> }
 const context = new AsyncLocalStorage<AbortSignal>()
-const metrics = new AsyncLocalStorage<{ statuses: number[]; requests: number; star: boolean }>()
-// 不保存请求地址、参数和响应内容。星澜先并发请求前三个后端，均无结果后才尝试其余后端。
-export function beginSourceRequest(timeout: number): { limit: number; report: (status:number) => void } {
-  const m = metrics.getStore()
-  if (m) m.requests++
-  const limit = m?.star ? Math.min(timeout, 1850) : timeout
-  return { limit, report: status => {
-    if (m && m.statuses.length < 8) m.statuses.push(Number.isFinite(status) ? status : 0)
+type RequestOutcome='http'|'timeout'|'network'|'cancelled'
+interface Metrics {
+  attempts:string[]
+  results:Map<string,string>
+  statuses:number[]
+  requests:number
+  star:boolean
+  expires:number
+}
+const metrics=new AsyncLocalStorage<Metrics>()
+
+/** Respect the caller's remaining budget and short plugin timeouts. Reserve a slice for the next backend. */
+export function scriptWindow(remaining:number,sourceTimeout:number) {
+  const available=Math.max(1,Math.trunc(remaining))
+  const cap=available>3500?Math.min(4200,Math.round(available*.66)):available
+  return Math.max(1,Math.min(cap,Number.isFinite(sourceTimeout)?sourceTimeout:15000))
+}
+
+function originLabel(input:string) {
+  try {
+    const host=new URL(input).hostname.toLowerCase()
+    for(const [domain,label] of [['kuwo.cn','kw'],['qq.com','tx'],['music.163.com','wy'],['kugou.com','kg']]){
+      if(host===domain||host.endsWith('.'+domain))return label
+    }
+  }catch{/* Never log untrusted host or URL strings. */}
+  return 'other'
+}
+
+/** Requests are numbered in dispatch order. A locally aborted fetch never counts as an HTTP 408. */
+export function beginSourceRequest(timeout:number, endpoint='') {
+  const m=metrics.getStore()
+  const index=m?++m.requests:0
+  const label=m && index<=12?index+'@'+originLabel(endpoint):''
+  const start=Date.now()
+  const limit=m?.star?scriptWindow(m.expires-start,timeout):timeout
+  if(label)m!.attempts[index-1]=label+':pending'
+  return {limit,report:(status:number,outcome:RequestOutcome='http',body?:unknown)=>{
+    if(!m||!label)return
+    const result=outcome==='http'?String(status):outcome
+    m.attempts[index-1]=label+':'+result+'/'+(Date.now()-start)+'ms'
+    if(outcome!=='http')return
+    if(m.statuses.length<8)m.statuses.push(Number.isFinite(status)?status:0)
+    if(!m.star || status<200 || status>=300)return
+    // Keep only ephemeral address digests to correlate the winning request; never inspect credentials.
+    const value=body as {url?:unknown;data?:{url?:unknown;surl?:unknown}}|undefined
+    for(const raw of [body,value?.url,value?.data?.surl,value?.data?.url]){
+      if(typeof raw!=='string'||raw.length>8192||!/^https?:\/\//i.test(raw))continue
+      const id=resourceId(raw)
+      if(!m.results.has(id))m.results.set(id,label)
+    }
   }}
 }
 
@@ -68,6 +110,7 @@ export function plan(providers: SourceProvider[], song: Song, chain: string[], o
       const origins = p.caps.canMatchLegacy ? [...song.origins].sort((a,b) =>
         Number(b.providerId === p.id) - Number(a.providerId === p.id)) : song.origins
       for (const origin of origins) {
+        if (options.choice && (options.choice.providerId!==p.id || options.choice.platform!==origin.platform)) continue
         if (origin.platform === 'mg' || origin.platform===options.skipPlatform || !p.caps.platforms.includes(origin.platform as any)) continue
         const supported = p.caps.qualityByPlatform?.[origin.platform]
         if (supported && !supported.includes(quality)) continue
@@ -127,10 +170,12 @@ export async function runPlan(groups: Attempt[][], options: ResolveOptions, dead
         if (remaining <= 0) throw new Error('解析超时')
         const attempt = new AbortController()
         const star = p.id === 'lx:pack-xinglan'
-        const attemptCap = star && !options.perAttemptMs ? (remaining > 5500 ? 4550 : 2800) : cap
+        const attemptCap = star && !options.perAttemptMs ? Math.min(6400,remaining) : cap
         const limit = setTimeout(() => attempt.abort(new Error('解析超时')), Math.min(remaining, attemptCap))
-        const counters = { statuses: [] as number[], requests:0, star }
         const started = Date.now()
+        const counters:Metrics = { attempts:[],results:new Map(),statuses:[],requests:0,star,
+          expires:started+Math.min(remaining,attemptCap) }
+        let winner:string|undefined
         let outcome = 'unavailable'
         let matching = !!match
         const signal = AbortSignal.any([combined, attempt.signal])
@@ -143,6 +188,7 @@ export async function runPlan(groups: Attempt[][], options: ResolveOptions, dead
           const parsed = new URL(url)
           if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) continue
           const id = resourceId(url)
+          if(star)winner=counters.results.get(id)??(counters.requests?'unknown':'no-request')
           if (unavailable.has(id)) { outcome='excluded'; continue }
           outcome = 'resolved'
           return { ...route, url, resourceId: id, ...(match ? {crossPlatform:true, note:'同曲匹配'} : {}) }
@@ -159,7 +205,8 @@ export async function runPlan(groups: Attempt[][], options: ResolveOptions, dead
           clearTimeout(limit)
           if (!combined.aborted) {
             options.onAttempt?.({provider:p.id,platform:String(origin.platform),quality:route.quality,
-              outcome,elapsed:Date.now()-started,requests:counters.requests,statuses:[...counters.statuses]})
+              outcome,elapsed:Date.now()-started,requests:counters.requests,statuses:[...counters.statuses],
+              attempts:[...counters.attempts],winner})
           }
         }
         // 星澜一档会查询多个后端。先给另一平台一次机会，再重试本平台低音质。

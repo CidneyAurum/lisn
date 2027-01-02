@@ -69,6 +69,10 @@ export function registerIpc(deps: IpcDeps): void {
   // ---------- 搜索 / 播放 ----------
   ipcMain.handle('search:aggregate', (_e, keyword: string, page?: number) =>
     registry.search(String(keyword ?? '').trim(), Math.max(1, Number(page) || 1)))
+  ipcMain.handle('media:choices',async(event,song:Song)=>{
+    trusted(event)
+    return registry.choices(song)
+  })
   const resolving = new Map<string, AbortController>()
   ipcMain.handle('media:failure', (event, streamUrl: string) => {trusted(event);return mediaServer.failureFor(streamUrl)})
   ipcMain.handle('media:local-recover',async(event,url:string)=>{
@@ -103,7 +107,8 @@ export function registerIpc(deps: IpcDeps): void {
           const label = (v: string) => String(v).replace(/[^a-zA-Z0-9:_-]/g,'').slice(0,50)
           deps.log?.('[route] provider=' + label(a.provider) + ' platform=' + label(a.platform) +
             ' quality=' + label(a.quality) + ' result=' + a.outcome + ' ms=' + a.elapsed +
-            ' requests=' + a.requests + ' statuses=' + a.statuses.join(','))
+            ' requests=' + a.requests + ' statuses=' + a.statuses.join(',') +
+            (a.attempts.length?' attempts='+a.attempts.join(','):'')+(a.winner?' winner='+a.winner:''))
         }
       })
       controller.signal.throwIfAborted()

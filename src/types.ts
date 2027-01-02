@@ -161,6 +161,7 @@ export interface GlassApi {
   cancelResolve?(requestId: string): void
   recoverLocal?(streamUrl:string):Promise<{streamUrl:string;missingMs:number}|undefined>
   releaseLocal?(streamUrl:string):void
+  trackChoices(song:Song):Promise<import('../shared/playback').VersionChoice[]>
   streamFormat?(streamUrl:string): Promise<string|undefined>
   streamFailure?(streamUrl: string): Promise<'network' | 'format' | 'notice' | undefined>
   playbackReport?(report: PlaybackReport): void

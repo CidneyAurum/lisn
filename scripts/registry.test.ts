@@ -586,3 +586,76 @@ test('自动模式跨曲暂时后移发生短片段的平台，手动选择仍�
   reg.reportPlayback({requestId:'t2',providerId:star.id,platform:'kw',quality:'128k',status:'playing'})
   assert.equal((await reg.resolveUrl(next,'128k')).platform,'kw')
 })
+
+import { scriptWindow, beginSourceRequest } from '../electron/main/sources/playbackResolver'
+import { MusicFreeManager } from '../electron/main/sources/musicfree/manager'
+import { MusicFreeHost } from '../electron/main/sources/musicfree/host'
+import { reviewedPlugins, publisherStream } from '../electron/main/sources/musicfree/subscription'
+
+test('星澜在总时限内给首批候选留时间，并区分本机取消和 HTTP 408',async()=>{
+  assert.equal(scriptWindow(6400,10000),4200)
+  assert.equal(scriptWindow(6400,1000),1000)
+  assert.equal(scriptWindow(2100,10000),2100)
+  const events:any[]=[]
+  const star=provider('lx:pack-xinglan',{resolveUrl:async()=>{
+    const requests=[1,2,3].map(()=>beginSourceRequest(10000,'https://fixture.invalid/request?private=hidden'))
+    requests[0].report(0,'timeout')
+    requests[1].report(408)
+    requests[2].report(200,'http',{data:{surl:'http://127.0.0.1/authorized'}})
+    return 'http://127.0.0.1/authorized'
+  }})
+  const r=await registry(star).resolveUrl(song('QA'),'128k',{onAttempt:e=>events.push(e)})
+  assert.equal(r.providerId,star.id)
+  assert.deepEqual(events[0].statuses,[408,200])
+  assert.equal(events[0].winner,'3@other')
+  assert.match(events[0].attempts[0],/timeout/)
+  assert(!/fixture|authorized|private|hidden|https?:/.test(JSON.stringify(events)))
+})
+
+test('MusicFree 单曲授权仅接受对应平台完整媒体，拒绝试听、跨站、重定向凭据和授权失败',()=>{
+  const ok='https://qa.stream.qqmusic.qq.com/test.mp3'
+  assert.equal(publisherStream({url:ok},'tx'),ok)
+  for(const row of [{url:'http://qa.stream.qqmusic.qq.com/test.mp3'},{url:'https://qqmusic.qq.com.invalid/test.mp3'},
+    {url:'https://qa.stream.qqmusic.qq.com/RS02000test.mp3'},{url:'https://test.music.126.net/file.mp3'},
+    {freeTrialInfo:{}},{isPreview:true},{canPlay:false},{code:403},{drm:true},{headers:{Cookie:'test'}}])
+    assert.equal(publisherStream({url:ok,...row},'tx'),undefined)
+  assert.equal(publisherStream({url:ok},'wy'),undefined)
+})
+
+test('仅本曲选择只用当前启用插件自己的匹配条目，禁止私人来源，未确认时不调用取流',async()=>{
+  const old:Song={key:'same',artist:'QA',name:'Validation',album:'Test',durationMs:40000,
+    origins:[{platform:'kw',providerId:'legacy',songId:'98012134'}]}
+  const manager=new MusicFreeManager('unused')
+  const e={...reviewedPlugins.find(p=>p.platform==='tx')!,enabled:true}
+  manager.entries=[e]
+  const host=new MusicFreeHost(e)
+  host.load(`module.exports={platform:'test',calls:0,
+    search:async()=>({data:[{title:'Validation',artist:'QA',album:'Test',duration:40,id:'000QA1234',songmid:'000QA1234',proof:'own'}]}),
+    getMediaSource:async function(item){this.calls++;if(item.proof!=='own')throw Error('unverified');return {url:'https://test.stream.qqmusic.qq.com/recording.flac'}}}`)
+  manager.hosts.set(e.id,host)
+  const reg=new SourceRegistry({entries:[],resolveOrder:[]} as any,manager)
+  reg.rebuild()
+  const choice={providerId:'mf:sub-tx',platform:'tx'}
+  const rows=await reg.choices(old)
+  assert.equal(rows.length,1)
+  assert.equal(rows[0].kind,'musicfree')
+  assert.equal(host.plugin?.calls,0)
+  await assert.rejects(reg.resolveUrl(old,'flac'))
+  const options={choice,pinnedProviderId:'mf:sub-tx'}
+  await assert.rejects(reg.resolveUrl(old,'flac',{choice}))
+  await assert.rejects(reg.resolveUrl(old,'flac',{...options,download:true}))
+  for(const providerId of ['account:netease','library:navidrome','catalog:audius']){
+    const item={...old,origins:[{providerId,platform:providerId==='account:netease'?'wy':'nav',songId:'44'}]}
+    assert.equal((await reg.choices(item)).length,0)
+    await assert.rejects(reg.resolveUrl(item,'flac',options))
+  }
+  assert.equal(host.plugin?.calls,0)
+  const reply=await reg.resolveUrl(old,'flac',options)
+  assert.equal(reply.providerId,choice.providerId)
+  assert.equal(host.plugin?.calls,1)
+  assert.equal(old.origins.length,1)
+  e.enabled=false
+  await assert.rejects(reg.resolveUrl(old,'flac',options))
+  assert.equal(host.plugin?.calls,1)
+  host.dispose()
+})

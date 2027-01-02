@@ -295,7 +295,7 @@ export class MediaServer {
           const startup = ticket.hasAlternative && !headersWritten && sent === 0 && baseOffset === 0
           const headerTimer = setTimeout(() => controller.abort(new Error('upstream headers timed out')),
             startup ? Math.min(this.options.headerTimeoutMs, 3300) : this.options.headerTimeoutMs)
-          try { upstream = await fetch(url, { headers, redirect: ticket.providerId==='library:navidrome'?'error':'follow', signal: controller.signal }) }
+          try { upstream = await fetch(url, { headers, redirect: ticket.providerId==='library:navidrome'||ticket.providerId?.startsWith('mf:sub-')?'error':'follow', signal: controller.signal }) }
           finally { clearTimeout(headerTimer) }
           diagnostic('attempt=' + attempt + ' status=' + upstream.status)
           if (upstream.status >= 400 && upstream.status < 500 && upstream.status !== 416) throw new InvalidMedia('http-' + upstream.status)

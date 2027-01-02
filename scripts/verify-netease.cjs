@@ -194,6 +194,11 @@ async function inspect(){
  assert.equal(requests.length,0)
  assert(await run('glass.netease.state().then(s=>s.connected&&s.verified)'))
  await picture('service-refusal')
+ await click('.track-sources')
+ await until("!!document.querySelector('.track-picker .source-choice')",'account choices')
+ assert(await run("document.querySelectorAll('.track-picker .source-choice').length===1&&document.querySelector('.track-picker .source-choice').dataset.provider==='account:netease'&&!document.querySelector('.mf-attempt')"))
+ await click('.track-picker header button')
+ console.log('PASS 账号曲目不出现在社区取流或检索候选')
  assert.equal(handoffs.length,0)
  if(await run('glass.cloudMusicInstalled()')){
    await click('.cloud-client')

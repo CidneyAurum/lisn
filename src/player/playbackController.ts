@@ -4,7 +4,7 @@ import type { Song } from '../types'
 import { implausibleDuration } from '../../shared/mediaValidation'
 import {
   MAX_OPENS, PLAYBACK_BUDGET_MS, STABLE_SECONDS, failureLabel, routeKey, failureScope,
-  type FailureKind, type PlaybackStage, type Route, type StreamTicket
+  type FailureKind, type PlaybackStage, type Route, type StreamTicket, type TrackChoice
 } from '../../shared/playback'
 import { LatestRequest, waitForMetadata } from '../utils/playerState'
 
@@ -92,7 +92,8 @@ export class PlaybackController {
   private remembered = false
   private recoveredUrl?:string
   private autoForTrack: string | null = null
-  private currentPin(){return this.autoForTrack?null:this.read().pinnedSourceId}
+  private chosen?:TrackChoice
+  private currentPin(){return this.chosen?.providerId??(this.autoForTrack?null:this.read().pinnedSourceId)}
   private intentionalUntil = 0
   private requestId = ''
   private started = 0
@@ -236,7 +237,8 @@ export class PlaybackController {
     return signal
   }
 
-  async play(song: Song, position = 0, autoForTrack:string|null=null): Promise<void> {
+  async play(song: Song, position = 0, autoForTrack:string|null=null,chosen?:TrackChoice): Promise<void> {
+    this.chosen=chosen
     this.releaseDecoded()
     this.autoForTrack=autoForTrack
     const signal = this.begin()
@@ -266,6 +268,7 @@ export class PlaybackController {
         resources: [...this.failedFiles, ...(alternateFor?.resourceId ? [alternateFor.resourceId] : [])],
         excludeProviders: [...this.autoForTrack?[this.autoForTrack]:[], ...this.noticeProviders, ...this.slowProviders, ...(alternateFor ? [failureScope(alternateFor)] : [])],
         standby: !!alternateFor,
+        choice:this.chosen,
         preferReliable: state.settings?.reliablePlayback !== false
       }), signal, left)
     } catch (e) {
@@ -428,8 +431,9 @@ export class PlaybackController {
     this.reload = true
     this.markLoad()
     this.audio.pause()
-    const blocked = kind !== 'account' && !isLocal(song) && !!this.currentPin()
+    const blocked = !this.chosen && kind !== 'account' && !isLocal(song) && !!this.currentPin()
     const reason = this.noticeProviders.size && kind !== 'device' ? 'notice' :
+      this.chosen && kind!=='account' && kind!=='device' ? 'alternative' :
       blocked ? 'locked' : isLocal(song) ? 'local' : kind
     this.releaseDecoded()
     this.write({ playing: false, loading: false, stage: 'failed', manualBlocked: blocked ? song : null,
@@ -547,8 +551,15 @@ export class PlaybackController {
     const current = this.read().current
     if (!current || isLocal(current)) return
     if (!this.read().loading && this.loadedKey === current.key) this.resumeAt = this.audio.currentTime || 0
-    if (this.wantsPlay) void this.play(current, this.resumeAt,this.autoForTrack)
+    if (this.wantsPlay) void this.play(current, this.resumeAt,this.autoForTrack,this.chosen)
     else this.reload = true
+  }
+
+  playVersion(choice:TrackChoice){
+    const state=this.read()
+    if(!state.current || state.current.key.startsWith('local:'))return
+    const at=this.loadedKey===state.current.key ? this.audio.currentTime : this.resumeAt
+    void this.play(state.current,Number.isFinite(at)?at:0,null,{providerId:choice.providerId,platform:choice.platform})
   }
 
   retry(once=false): void {

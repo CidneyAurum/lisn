@@ -3,7 +3,7 @@ export const PLAYBACK_BUDGET_MS = 12_000
 export const MAX_OPENS = 4
 export const STABLE_SECONDS = 30
 export type PlaybackStage = 'idle' | 'resolving' | 'buffering' | 'playing' | 'paused' | 'recovering' | 'failed'
-export type FailureKind = 'timeout' | 'source' | 'network' | 'format' | 'notice' | 'local' | 'device' | 'locked' | 'account'
+export type FailureKind = 'timeout' | 'source' | 'network' | 'format' | 'notice' | 'local' | 'device' | 'locked' | 'account' | 'alternative'
 export interface Route {
   providerId: string
   platform: string
@@ -20,7 +20,11 @@ export interface StreamTicket extends Route {
   resourceId?: string
   url?: string
 }
+export type TrackChoice={providerId:string;platform:string}
+export type VersionChoice=TrackChoice & { kind:'library'|'account'|'extension'|'musicfree';name:string;matched:boolean;recentProblem:boolean }
 export interface PlaybackOptions {
+  /** Explicit choice for this play only. Never persisted in the user's library. */
+  choice?:TrackChoice
   requestId: string
   remainingMs: number
   exclude: string[]
@@ -53,5 +57,6 @@ export const failureLabel: Record<FailureKind, string> = {
   local: '本地文件不可读，请检查文件位置和格式',
   device: '无法启动音频输出，请检查设备后重试',
   account: '网易云账号或曲目授权不可用，请检查登录状态与曲目权限',
+  alternative: '这一版未取得有效的完整音频，已保留原曲',
   locked: '锁定的音源无法播放，可切回自动选择'
 }

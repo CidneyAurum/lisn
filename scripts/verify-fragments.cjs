@@ -60,7 +60,18 @@ globalThis.fetch=async(input,init={})=>{
  if(u.hostname==='search.kuwo.cn')return Response.json({abslist:[]})
  let message=String(input)+' '+String(init.body||'')
  try{message=decodeURIComponent(message)}catch{}
+ if(scenario?.switchVersion && message.includes('87654321')){
+    const link=base+'complete-'+scenario.index
+    return Response.json({code:200,status:200,success:true,url:link,data:{url:link,surl:link,title:scenario.title,artist:'LISN'}})
+ }
  if(scenario && message.includes(scenario.rid)){
+    if(scenario.timing){
+      const i=++scenario.timing.requests
+      if(i===1&&scenario.timing.forbidden)return Response.json({code:403},{status:403})
+      if(i<=2)await wait(i===2?2350:2750,null,{signal:init.signal})
+      const link=base+(i<=2?'complete-':'wrong-')+scenario.index
+      return Response.json({code:200,url:link,data:{url:link,surl:link}})
+    }
     const link=base+'wrong-'+scenario.index
     return Response.json({code:200,status:200,success:true,url:link,data:{url:link,title:scenario.title,artist:'LISN',name:scenario.title,singer:'LISN'}})
  }
@@ -187,6 +198,50 @@ async function inspect(){
  assert(await run("starts.length===1&&S().current.key==='qa-"+serial+"'"))
  await run('S().pause();true')
  console.log('PASS 暂停和手动切歌后迟到响应不能起播或替换新歌')
+ step='星澜实际后端窗口'
+ for(const forbidden of [false,true]){
+   const timing={requests:0,forbidden}
+   await play({duration:40000,timing,pad:true})
+   await until("S().playing&&A.currentTime>.5&&A.webkitAudioDecodedByteCount>0")
+   assert.equal(timing.requests,2)
+   assert(await run("starts.length===1&&starts[0]>39&&S().resolveInfo?.platform==='kw'&&"+same))
+   await run('S().pause();true')
+   console.log('PASS '+(forbidden?'首项拒绝':'两项延迟')+'，等到 2.35 秒的完整候选，未取第三项短响应')
+ }
+ const trace=fs.readFileSync(path.join(home,'lisn.log'),'utf8')
+ assert(trace.includes('winner=2@other')&&!trace.includes('example.invalid'))
+ step='本曲来源'
+ assert(await run("S().setPinnedSource('qa-second')"))
+ await play({duration:40000,meta:40000,switchVersion:true,backup:true})
+ await until("S().playing&&A.currentTime>.4&&S().resolveInfo?.providerId==='qa-second'")
+ await run("S().pause();document.querySelector('.track-sources').click();true")
+ await until("document.querySelector('.track-picker [data-provider=\"lx:pack-xinglan\"][data-platform=\"wy\"]')")
+ assert(await run("document.querySelector('.track-picker [data-provider=\"mf:sub-wy\"]').disabled"))
+ await capture('track-options')
+ await run("document.querySelector('.track-picker [data-provider=\"lx:pack-xinglan\"][data-platform=\"wy\"]').click();true")
+ await until("S().playing&&S().resolveInfo?.platform==='wy'&&A.currentTime>1")
+ assert(await run("S().pinnedSourceId==='qa-second'&&S().resolveInfo.providerId==='lx:pack-xinglan'&&"+same))
+ await run('S().pause();true')
+ console.log('PASS 本曲选择保留全局锁定和原队列，未授权的 MusicFree 请求默认关闭')
+ step='单曲授权边界'
+ await run("document.querySelector('.track-sources').click();true")
+ await until("!!document.querySelector('.track-picker .mf-attempt')")
+ await run("document.querySelector('.track-picker .mf-attempt summary').click();true")
+ assert(await run("document.querySelector('.track-picker [data-provider=\"mf:sub-wy\"]').disabled"))
+ await run("document.querySelector('.track-picker .mf-attempt input').click();true")
+ await until("!document.querySelector('.track-picker [data-provider=\"mf:sub-wy\"]').disabled")
+ const times=await run('starts.length')
+ const beforeBackup=backup
+ scenario.switchVersion=false
+ await run("document.querySelector('.track-picker [data-provider=\"mf:sub-wy\"]').click();true")
+ await until("S().stage==='failed'&&S().playbackError==='alternative'")
+ assert(await run("A.paused&&S().pinnedSourceId==='qa-second'&&"+same))
+ assert.equal(await run('starts.length'),times)
+ assert.equal(backup,beforeBackup)
+ await run("document.querySelector('.track-sources').click();true")
+ await until("!!document.querySelector('.track-picker .mf-attempt')")
+ assert(await run("!document.querySelector('.track-picker .mf-attempt input').checked"))
+ console.log('PASS 实际脚本遇到拒绝时停止，无回退越权、无错误起播，单曲授权不保留')
  console.log('RESULT '+JSON.stringify({archive:!!process.env.LISN_QA_ASAR,hits,backup,queries}))
 }
 app.whenReady().then(async()=>{

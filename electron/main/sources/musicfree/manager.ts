@@ -5,7 +5,7 @@ import path from 'node:path'
 import { ScriptSlots } from '../scriptSlots'
 import { readState, writeState } from '../../stateFiles'
 import { MusicFreeHost } from './host'
-import { legacyLyricItem, matchSong, reviewedPlugins, trackId, verifyPlugin } from './subscription'
+import { legacyLyricItem, matchSong, publisherStream, reviewedPlugins, trackId, verifyPlugin } from './subscription'
 import { SourceProvider, Song, SongOrigin, Platform, markOk, markFail, withTimeout } from '../spi'
 
 export interface MfSourceEntry {
@@ -126,6 +126,20 @@ export class MusicFreeManager {
   upgrade(id: string) { return this.change(id, 'upgrade') }
   rollback(id: string) { return this.change(id, 'rollback') }
   reload(id: string) { return this.change(id, 'load') }
+
+  /** 用户在本曲窗口明确选择。只传当前插件自己检索的条目，不接收账号和私人列表。 */
+  async tryPublicTrack(origin:SongOrigin,quality:string) {
+    const entry=this.entries.find(e=>e.enabled && 'mf:'+e.id===origin.providerId && e.platform===origin.platform &&
+      reviewedPlugins.some(p=>p.id===e.id && p.platform===e.platform))
+    const host=entry && this.hosts.get(entry.id)
+    const data=origin.extra?.mfItem as Record<string,unknown>|undefined
+    if(!entry || !host?.plugin?.getMediaSource || !data || trackId(data,entry.platform)!==origin.songId)return
+    if(data.freeTrialInfo || data.isTrial || data.canPlay===false || data.isPreview)return
+    const q=quality==='flac'?'super':quality==='320k'?'high':'standard'
+    const media=await host.plugin.getMediaSource(structuredClone(data),q)
+    if(this.hosts.get(entry.id)!==host || !entry.enabled)return
+    return publisherStream(media,entry.platform)
+  }
 
   providerFor(entry: MfSourceEntry): SourceProvider | null {
     const host = this.hosts.get(entry.id)

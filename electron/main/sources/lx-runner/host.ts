@@ -85,8 +85,9 @@ export class LxScriptHost {
 
     const lxRequest = (url: string, options: LxRequestOptions, callback: LxRequestCallback): (() => void) => {
       const ac = new AbortController()
-      const request = beginSourceRequest(options?.timeout ?? 15000)
-      const timer = setTimeout(() => ac.abort(new Error('request timeout')), request.limit)
+      const request = beginSourceRequest(options?.timeout ?? 15000,url)
+      let timedOut=false
+      const timer = setTimeout(() => {timedOut=true;ac.abort(new Error('request timeout'))}, request.limit)
       const headers: Record<string, string> = { 'User-Agent': UA, ...(options?.headers ?? {}) }
       let body: any = options?.body
       if (body && typeof body === 'object' && !Buffer.isBuffer(body)) {
@@ -107,15 +108,16 @@ export class LxScriptHost {
       })
         .then(async (res) => {
           const text = await res.text()
-          request.report(res.status)
           clearTimeout(timer)
           const hdrs: Record<string, string> = {}
           res.headers.forEach((v, k) => { hdrs[k] = v })
-          callback(null, autoParseBody({ statusCode: res.status, headers: hdrs, body: text }))
+          const response=autoParseBody({statusCode:res.status,headers:hdrs,body:text})
+          request.report(res.status,'http',response.body)
+          callback(null,response)
         })
         .catch((err) => {
           clearTimeout(timer)
-          request.report(ac.signal.aborted ? 408 : 0)
+          request.report(0,timedOut?'timeout':ac.signal.aborted||self.lifetime.signal.aborted?'cancelled':'network')
           callback(err instanceof Error ? err : new Error(String(err)))
         })
       return () => ac.abort(new Error('cancelled'))

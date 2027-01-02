@@ -20,7 +20,7 @@ export interface StreamTicket extends Route {
   resourceId?: string
   url?: string
 }
-export type TrackChoice={providerId:string;platform:string}
+export type TrackChoice={providerId:string;platform:string;standard?:boolean}
 export type VersionChoice=TrackChoice & { kind:'library'|'account'|'extension'|'musicfree';name:string;matched:boolean;recentProblem:boolean }
 export interface PlaybackOptions {
   /** Explicit choice for this play only. Never persisted in the user's library. */

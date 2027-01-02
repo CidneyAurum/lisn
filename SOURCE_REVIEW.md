@@ -17,6 +17,12 @@
 
 「本曲来源」借鉴下表的单曲候选、失败排除与用户选择。查看 [候选识别](electron/main/sources/registry.ts)、[MusicFree 单曲接口](electron/main/sources/musicfree/manager.ts)、[单曲选择窗口](src/components/TrackSources.tsx)和[隔离回归](scripts/verify-fragments.cjs)。
 
+## MusicFree 宿主的二进制约定
+
+[MusicFree Desktop 请求执行器](https://github.com/maotoumao/MusicFreeDesktop/blob/8d77826c94982742497439f6b0491177cd7464a6/src/infra/pluginHost/main/http/executor.ts#L276-L323)按字节合并响应，再交给插件。另对照了 [MusicFree 的插件 Axios 适配层](https://github.com/maotoumao/MusicFree/blob/c7ba2797f5c0c4fb9582c9dfd2d8cb826053ad31/src/pluginRuntime/pluginAxios.ts)。LISN 的旧适配器统一读成文本，音频的非文本字节会损坏。改成主进程的普通二进制对象后，仍有脚本对对象类型的判断不兼容。
+
+[0.3.3 的适配器](electron/main/sources/musicfree/host.ts)用每个脚本环境自己的 ArrayBuffer 构造器，限制响应大小，支持 HEAD 和 Range 探测。在断开真实网络的情况下，用同一份自制 MP3 对照前后两版。旧版没有进入播放器，新版两个原插件都通过探测，还能在切换后从相同位置继续。详情见[测试脚本](scripts/verify-musicfree.cjs)。真实在线服务仍取决于其状态与授权。
+
 ## 逐项核对
 
 | 上游及固定版本 | 具体模块和结论 | LISN 的取舍 |

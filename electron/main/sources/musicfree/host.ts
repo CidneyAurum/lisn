@@ -23,7 +23,36 @@ interface AxiosConfig {
 }
 interface AxiosResp { data: any; status: number; statusText: string; headers: Record<string, string> }
 
-async function axiosRequest(config: AxiosConfig, lifetime: AbortSignal): Promise<AxiosResp> {
+// Use the receiving plugin's ArrayBuffer constructor. A Buffer or a host-realm buffer can
+// both fail the plugin's own instanceof check even when the underlying bytes are identical.
+type PluginArray = new (size:number) => ArrayBuffer
+async function binaryBody(res:Response,make:PluginArray,method?:string) {
+  if(method?.toUpperCase()==='HEAD'||!res.body)return new make(0)
+  const max=8*1024*1024
+  const chunks:Uint8Array[]=[]
+  let count=0
+  const reader=res.body.getReader()
+  try{
+    if(Number(res.headers.get('content-length'))>max)throw Error('插件二进制响应过大')
+    for(;;){
+      const chunk=await reader.read()
+      if(chunk.done)break
+      count+=chunk.value.byteLength
+      if(count>max)throw Error('插件二进制响应过大')
+      chunks.push(chunk.value)
+    }
+    const data=new make(count)
+    const view=new Uint8Array(data)
+    let at=0
+    for(const part of chunks){view.set(part,at);at+=part.byteLength}
+    return data
+  }finally{
+    await reader.cancel().catch(()=>{})
+    reader.releaseLock()
+  }
+}
+
+async function axiosRequest(config: AxiosConfig, lifetime: AbortSignal, make:PluginArray): Promise<AxiosResp> {
   let url = config.url
   if (config.params && Object.keys(config.params).length) {
     const sp = new URLSearchParams()
@@ -43,6 +72,10 @@ async function axiosRequest(config: AxiosConfig, lifetime: AbortSignal): Promise
     signal: networkSignal(AbortSignal.any([lifetime, AbortSignal.timeout(config.timeout ?? 15000)])) }), config.timeout ?? 15000)
   const hdrs: Record<string, string> = {}
   res.headers.forEach((v, k) => { hdrs[k] = v })
+  if (config.responseType==='arraybuffer') {
+    const data=await binaryBody(res,make,config.method)
+    return {data,status:res.status,statusText:res.statusText,headers:hdrs}
+  }
   let data: any
   const text = await res.text()
   const ct = String(hdrs['content-type'] ?? '')
@@ -51,13 +84,14 @@ async function axiosRequest(config: AxiosConfig, lifetime: AbortSignal): Promise
   return { data, status: res.status, statusText: res.statusText, headers: hdrs }
 }
 
-function makeAxios(lifetime: AbortSignal) {
-  const request = (config: AxiosConfig) => axiosRequest(config, lifetime)
+function makeAxios(lifetime: AbortSignal, make:PluginArray) {
+  const request = (config: AxiosConfig) => axiosRequest(config, lifetime, make)
   const inst: any = (config: AxiosConfig | string, maybeCfg?: AxiosConfig) => {
     if (typeof config === 'string') return request({ ...(maybeCfg ?? {}), url: config })
     return request(config)
   }
   inst.get = (url: string, cfg?: AxiosConfig) => request({ ...(cfg ?? {}), url, method: 'get' })
+  inst.head = (url:string,cfg?:AxiosConfig)=>request({ ...(cfg??{}),url,method:'head',data:undefined })
   inst.post = (url: string, data: any, cfg?: AxiosConfig) => request({ ...(cfg ?? {}), url, data, method: 'post' })
   inst.default = inst
   return inst
@@ -169,7 +203,7 @@ export class MusicFreeHost {
     const self = this
     const requireShim = (name: string): any => {
       switch (name) {
-        case 'axios': return makeAxios(self.lifetime.signal)
+        case 'axios': return http
         case 'he': return makeHe()
         case 'crypto-js': return makeCryptoJs()
         case 'cheerio': return makeCheerio()
@@ -197,6 +231,7 @@ export class MusicFreeHost {
     }
     sandbox.exports = sandbox.module.exports
     const ctx = vm.createContext(sandbox, { codeGeneration: { strings: false, wasm: false } })
+    const http=makeAxios(self.lifetime.signal,vm.runInContext('ArrayBuffer',ctx) as PluginArray)
     vm.runInContext(code, ctx, { filename: 'musicfree-' + self.meta.id + '.js', timeout: 10000 })
     this.plugin = sandbox.module.exports ?? null
     if (!this.plugin?.platform || typeof this.plugin.search !== 'function' || typeof this.plugin.getMediaSource !== 'function') {

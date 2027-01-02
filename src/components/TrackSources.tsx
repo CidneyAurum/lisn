@@ -24,6 +24,8 @@ function Picker({song,close}:{song:Song;close:()=>void}){
   const ref=useRef<HTMLDialogElement>(null)
   const [offers,set]=useState<VersionChoice[]>()
   const [allowed,consent]=useState(false)
+  const [standard,setStandard]=useState(true)
+  const preferred=useStore(s=>s.quality)
   const [failed,error]=useState(false)
   const pin=useStore(s=>s.pinnedSourceId)
   const current=useStore(s=>s.resolveInfo)
@@ -39,7 +41,7 @@ function Picker({song,close}:{song:Song;close:()=>void}){
     const state=useStore.getState()
     if(state.current?.key!==song.key || (v.kind==='musicfree'&&!allowed))return
     close()
-    state.playVersion({providerId:v.providerId,platform:v.platform})
+    state.playVersion({providerId:v.providerId,platform:v.platform,standard:v.kind==='musicfree'&&standard})
   }
   const group=(v:VersionChoice)=>{
     const Icon=v.kind==='account'?Cloud:v.kind==='library'?Folder:v.kind==='musicfree'?ShieldCheck:Disc3
@@ -68,6 +70,9 @@ function Picker({song,close}:{song:Song;close:()=>void}){
       {!!mf?.length&&<details className="mf-attempt">
         <summary><ChevronRight size={15}/>MusicFree · 单曲授权检查</summary>
         <p>仅用于有权访问的公开曲目。插件会向第三方服务发送这首歌的公开资料，不共享登录凭据。只接受对应平台的完整媒体，检测失败不加入默认来源。</p>
+        {preferred!=='128k'&&<label>本曲音质<select aria-label="插件单曲音质" value={standard?'standard':'preferred'} onChange={e=>setStandard(e.target.value==='standard')}>
+          <option value="standard">标准音质</option><option value="preferred">跟随首选 · {preferred.toUpperCase()}</option>
+        </select></label>}
         <label><input type="checkbox" checked={allowed} onChange={e=>consent(e.target.checked)}/>我有权使用该来源，允许仅为本曲请求</label>
         <div className="choice-group">{mf.map(group)}</div>
       </details>}

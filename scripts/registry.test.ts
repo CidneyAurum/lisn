@@ -659,3 +659,50 @@ test('仅本曲选择只用当前启用插件自己的匹配条目，禁止私�
   assert.equal(host.plugin?.calls,1)
   host.dispose()
 })
+
+test('MusicFree 读取的二进制在插件环境中是 ArrayBuffer，字节与断点范围一致，HEAD 不取正文',async()=>{
+  const seen:string[]=[]
+  const saved=globalThis.fetch
+  globalThis.fetch=async(req,init)=>{
+    const url=new URL(String(req))
+    assert.equal(url.origin,'https://fixture.invalid')
+    seen.push(init?.method??'')
+    if(init?.method==='HEAD')return new Response(null,{status:200,headers:{'Content-Length':'55000000'}})
+    assert.equal(new Headers(init?.headers).get('Range'),'bytes=0-4')
+    const stream=new ReadableStream<Uint8Array>({start(ctrl){
+      ctrl.enqueue(Uint8Array.from([0xff,0xfb,0]))
+      ctrl.enqueue(Uint8Array.from([0xfe,1]));ctrl.close()
+    }})
+    return new Response(stream,{status:206,headers:{'Content-Type':'audio/mpeg','Content-Length':'5','Content-Range':'bytes 0-4/5000'}})
+  }
+  const host=new MusicFreeHost({id:'qa-musicfree-bytes',name:'qa'})
+  try{
+    host.load(`const axios=require('axios')
+      module.exports={platform:'fixture',search:async()=>({data:[]}),getMediaSource:async()=>{
+        const meta=await axios.head('https://fixture.invalid/',{responseType:'arraybuffer'})
+        if(meta.data.byteLength!==0 || meta.headers['content-length']!=='55000000')throw Error('HEAD')
+        const reply=await axios.get('https://fixture.invalid/',{responseType:'arraybuffer',headers:{Range:'bytes=0-4'}})
+        if(reply.status!==206 || !(reply.data instanceof ArrayBuffer) ||
+           Array.from(new Uint8Array(reply.data)).join(',')!=='255,251,0,254,1')throw Error('binary body')
+        return {url:'https://fixture.invalid/matched'}
+      }}`)
+    assert.equal(await host.resolveUrl({},'standard'),'https://fixture.invalid/matched')
+    assert.deepEqual(seen,['HEAD','GET'])
+  }finally{host.dispose();globalThis.fetch=saved}
+})
+
+test('MusicFree 拒绝超出预算的二进制响应，不受伪造 Content-Length 影响',async()=>{
+  const saved=globalThis.fetch
+  const host=new MusicFreeHost({id:'qa-musicfree-limit',name:'qa'})
+  try{
+    host.load(`const axios=require('axios')
+      module.exports={platform:'fixture',search:()=>({data:[]}),getMediaSource:async()=>{
+        await axios.get('https://fixture.invalid/oversize',{responseType:'arraybuffer'})
+        return {url:'https://fixture.invalid/never'}
+      }}`)
+    for(const declared of ['9000000','1']){
+      globalThis.fetch=async()=>new Response(new Uint8Array(8*1024*1024+1),{headers:{'content-length':declared}})
+      await assert.rejects(host.resolveUrl({},'standard'),/二进制响应过大/)
+    }
+  }finally{host.dispose();globalThis.fetch=saved}
+})

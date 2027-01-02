@@ -136,3 +136,5 @@ input[type=range]:disabled::-webkit-slider-thumb{display:none}
 .mf-attempt label{margin-bottom:10px;cursor:pointer}
 .mf-attempt input{accent-color:var(--accent);width:14px;height:14px;appearance:auto}
 .track-picker footer{margin-top:19px;flex-wrap:wrap}
+
+.mf-attempt select{font:inherit;border-radius:7px;border:1px solid var(--line);color:var(--ink);background:var(--surface);padding:4px 9px}

@@ -2,11 +2,11 @@
 
 Windows 桌面音乐播放器，支持本地曲库、网易云账号、可选的音源插件和独立桌面歌词演出。
 
-[下载 Windows 0.3.2](https://github.com/CidneyAurum/lisn/releases/tag/v0.3.2) · [核对 SHA-256](https://github.com/CidneyAurum/lisn/releases/download/v0.3.2/SHA256SUMS.txt) · [音源说明](SOURCES.md) · [开发与测试](PLAYBACK.md)
+[下载 Windows 0.3.3](https://github.com/CidneyAurum/lisn/releases/tag/v0.3.3) · [核对 SHA-256](https://github.com/CidneyAurum/lisn/releases/download/v0.3.3/SHA256SUMS.txt) · [音源说明](SOURCES.md) · [开发与测试](PLAYBACK.md)
 
 ## 本曲来源
 
-在右侧播放台顶部点「本曲来源」。只对当前歌曲选一个已匹配的平台，不改变默认音源。列表区分账号、个人曲库、同一脚本下的平台和可手动检查的 MusicFree 插件。账号曲目不参与社区候选。
+在右侧播放台顶部点「本曲来源」。只对当前歌曲选一个已匹配的平台，不改变默认音源。列表区分账号、个人曲库、同一脚本下的平台和可手动检查的 MusicFree 插件。账号曲目不参与社区候选。MusicFree 的单曲检查默认使用标准音质，也可以选择跟随首选。此处不会修改全局音质。
 
 ## 遇到播放问题
 

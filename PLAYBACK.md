@@ -1,4 +1,4 @@
-# 聆 LISN · Windows 0.3.2
+# 聆 LISN · Windows 0.3.3
 
 ## 播放台、队列与曲库
 
@@ -7,6 +7,12 @@
 - 识别同目录同名图片、cover 或 folder 的 JPEG、PNG、WebP，加载失败时使用应用绘制的备用封面。支持同名 LRC、同名 .zh.lrc 和当前曲临时载入的时间轴。
 - 「音源」管理账号与可选扩展。星澜用于播放，网易云和 QQ 检索扩展只参与元数据查询。脚本经用户手动启用，固定版本依摘要检查。使用自定义脚本前应自行确认来源。
 - 「桌面演出」支持静音预览、位置、字号、颜色和辉光。「桌面歌词」切换独立、点击穿透的透明窗口。播放时使用音频进度作锚点，短暂插值上限为 350 毫秒，暂停和跳转时立即校正。歌词偏移只改变显示时间，范围为前后五秒。
+
+## 0.3.3 回归
+
+- 运行 scripts/prepare-tones.ps1，设置 LISN_QA_TONES 和 LISN_QA_SUB_CACHE，按下文说明准备经摘要校验的原插件。用 Electron 执行 scripts/verify-musicfree.cjs。演练时不加载 LX，模拟服务只提供公开测试条目和本地 186 秒单音，不连接任何外部音源。
+- 验收覆盖两个社区插件的真实搜索、二进制探测和取流调用。网易云插件检查前 64 字节，QQ 插件检查前 4,096 字节和首字节。每个来源都须在解码起点上再前进至少 15 秒，切换后保留当前条目及进度。全局 FLAC 偏好保持原值。
+- 内置插件二进制响应上限为 8 MiB，未知长度也按实际字节数累计。此限制应用于插件的探测请求，正式媒体通过回环代理串流。检查拒绝分支和误报时请同时运行 scripts/verify-fragments.cjs。
 
 ## 0.3.2 回归
 
@@ -107,12 +113,12 @@ node scripts/ui-regression.mjs
 
 ```powershell
 .\scripts\build-windows.ps1
-.\scripts\verify-package.ps1 -Folder .\release\local-0.3.2
+.\scripts\verify-package.ps1 -Folder .\release\local-0.3.3
 ```
 
 脚本优先使用工作区 qa-local/electron 内与锁定版本匹配的官方运行时 ZIP。也可通过 `-ElectronArchive` 指定该 ZIP，校验值来自本机安装的 electron 依赖。没有 ZIP 时使用安装目录，缺少中文或英文语言包时会停止。输出写入新建目录，显式禁用发布。再次构建时通过 `-Output` 指定新目录。逐一比对 SHA256SUMS.txt 并执行 `scripts/test-audio.ps1 -Archive <包内 app.asar 的路径>` 验证最终代码。
 
 - 临时排障可在设置中关闭播放故障恢复，改为单路尝试。此开关不撤销数据保护和格式校验。
 - 音源升级先检查脚本接口，再切换实例。升级失败时继续使用原实例。可展开当前音源并回退到上一个通过校验的版本。
-- 设置、歌单及音源配置保留原字段，并按需保存 .original 和 .previous。主文件损坏时优先回读后者。导入、回退应用或人工恢复前先完全退出托盘程序并备份整个用户数据目录。可回到 [v0.3.1](https://github.com/CidneyAurum/lisn/releases/tag/v0.3.1)。无需清空下载目录。
+- 设置、歌单及音源配置保留原字段，并按需保存 .original 和 .previous。主文件损坏时优先回读后者。导入、回退应用或人工恢复前先完全退出托盘程序并备份整个用户数据目录。可回到 [v0.3.2](https://github.com/CidneyAurum/lisn/releases/tag/v0.3.2)。无需清空下载目录。
 - 诊断查看 Electron 用户数据目录下的 lisn.log。按 id 关联 open、started、progress、failure、recovered 和 stopped，记录错误类别、响应类型和时间位置。历史版本日志可能含歌曲信息，对外分享前请人工检查并脱敏。

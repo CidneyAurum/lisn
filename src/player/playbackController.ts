@@ -262,7 +262,8 @@ export class PlaybackController {
     const abort = () => window.glass.cancelResolve?.(id)
     signal.addEventListener('abort', abort, { once: true })
     try {
-      return await guarded(window.glass.resolve(song, state.quality, this.currentPin(), {
+      const quality=this.chosen?.standard && this.chosen.providerId.startsWith('mf:sub-')?'128k':state.quality
+      return await guarded(window.glass.resolve(song, quality, this.currentPin(), {
         // 旧版可能在剩下不到 200ms 时才开始读媒体。为首包与解码留出时间。
         requestId: id, remainingMs: Math.max(1, left - Math.min(2300, Math.floor(left / 3))), exclude: [...this.failedRoutes],
         resources: [...this.failedFiles, ...(alternateFor?.resourceId ? [alternateFor.resourceId] : [])],
@@ -559,7 +560,7 @@ export class PlaybackController {
     const state=this.read()
     if(!state.current || state.current.key.startsWith('local:'))return
     const at=this.loadedKey===state.current.key ? this.audio.currentTime : this.resumeAt
-    void this.play(state.current,Number.isFinite(at)?at:0,null,{providerId:choice.providerId,platform:choice.platform})
+    void this.play(state.current,Number.isFinite(at)?at:0,null,{providerId:choice.providerId,platform:choice.platform,standard:!!choice.standard})
   }
 
   retry(once=false): void {

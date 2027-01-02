@@ -1,12 +1,21 @@
-# 聆 LISN · Windows 0.2.0
+# 聆 LISN · Windows 0.3.0
 
 ## 播放台、队列与曲库
 
 - src/desk/useSession.ts 连接播放器、系统媒体键和托盘。进度事件只刷新相应控件和歌词，列表与弹窗不按帧重建。搜索结果、当前队列、网易云歌单和收藏分开管理。
 - 选择音频会加入曲库并播放。选择文件夹只登记位置，扫描子目录。library-refs.json 单独保存所选路径。丢失的目录不会自动删除，重新接入磁盘后可刷新。扫描跳过符号链接、空文件和点号开头的目录。导入歌单不会自动取得其中任意本地路径的读取能力。
 - 识别同目录同名图片、cover 或 folder 的 JPEG、PNG、WebP，加载失败时使用应用绘制的备用封面。支持同名 LRC、同名 .zh.lrc 和当前曲临时载入的时间轴。
-- 「音源与账号」管理账号与可选扩展。星澜用于播放，网易云和 QQ 检索扩展只参与元数据查询。脚本经用户手动启用，固定版本依摘要检查。使用自定义脚本前应自行确认来源。
+- 「音源」管理账号与可选扩展。星澜用于播放，网易云和 QQ 检索扩展只参与元数据查询。脚本经用户手动启用，固定版本依摘要检查。使用自定义脚本前应自行确认来源。
 - 「桌面演出」支持静音预览、位置、字号、颜色和辉光。「桌面歌词」切换独立、点击穿透的透明窗口。播放时使用音频进度作锚点，短暂插值上限为 350 毫秒，暂停和跳转时立即校正。歌词偏移只改变显示时间，范围为前后五秒。
+
+## 0.3.0 验证
+
+详见[设计与源码对应表](DESIGN.md)。使用脚本前按下方步骤准备本地测试信号。
+
+- scripts/verify-motion.cjs 读取两个真实 Canvas，各自采样中文原文、仅中文译文、双语中的中文译行，每组 30 帧。测量时固定句子与截取区域，排除切句和换行。暂停或关闭震动应停止位移。设置 LISN_MOTION_DIR 可保存桌面演出帧及两个窗口的原始测量结果。
+- scripts/verify-audius.cjs 默认断网使用测试响应。LISN_QA_AUDIUS=1 只放行指定关键词的公开 JSON 搜索与详情，不放行外部音频。检索和权限验证与音频解码分开报告。
+- scripts/verify-libraries.cjs 的 LISN_NAV_TEST 指向独立测试目录，含官方 navidrome.exe、ffmpeg-path.txt 和 library 子目录。只绑定 127.0.0.1，启动临时用户，关闭外部服务。使用名为 LISN - Dawn.flac 和 LISN - Short.mp3 的 40 秒和 6 秒合成音，元数据为同名标题、歌手 LISN、专辑 Signals。测试结束关闭服务。不使用个人曲库。
+- scripts/brand-icon.cjs 核验程序图标与历史版原件一致。
 
 ## 设计参照
 
@@ -85,12 +94,12 @@ node scripts/ui-regression.mjs
 
 ```powershell
 .\scripts\build-windows.ps1
-.\scripts\verify-package.ps1 -Folder .\release\local-0.2.0
+.\scripts\verify-package.ps1 -Folder .\release\local-0.3.0
 ```
 
 脚本优先使用工作区 qa-local/electron 内与锁定版本匹配的官方运行时 ZIP。也可通过 `-ElectronArchive` 指定该 ZIP，校验值来自本机安装的 electron 依赖。没有 ZIP 时使用安装目录，缺少中文或英文语言包时会停止。输出写入新建目录，显式禁用发布。再次构建时通过 `-Output` 指定新目录。逐一比对 SHA256SUMS.txt 并执行 `scripts/test-audio.ps1 -Archive <包内 app.asar 的路径>` 验证最终代码。
 
 - 临时排障可在设置中关闭播放故障恢复，改为单路尝试。此开关不撤销数据保护和格式校验。
 - 音源升级先检查脚本接口，再切换实例。升级失败时继续使用原实例。可展开当前音源并回退到上一个通过校验的版本。
-- 设置、歌单及音源配置保留原字段，并按需保存 .original 和 .previous。主文件损坏时优先回读后者。导入、回退应用或人工恢复前先完全退出托盘程序并备份整个用户数据目录。可回到基线 [v0.1.12](https://github.com/CidneyAurum/lisn/releases/tag/v0.1.12)。旧客户端不会使用新增曲库位置。无需清空下载目录。
+- 设置、歌单及音源配置保留原字段，并按需保存 .original 和 .previous。主文件损坏时优先回读后者。导入、回退应用或人工恢复前先完全退出托盘程序并备份整个用户数据目录。可回到基线 [v0.2.0](https://github.com/CidneyAurum/lisn/releases/tag/v0.2.0)。旧客户端不支持新增的私人服务器和 Audius 入口。无需清空下载目录。
 - 诊断查看 Electron 用户数据目录下的 lisn.log。按 id 关联 open、started、progress、failure、recovered 和 stopped，记录错误类别、响应类型和时间位置。历史版本日志可能含歌曲信息，对外分享前请人工检查并脱敏。

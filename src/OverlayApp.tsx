@@ -1,3 +1,5 @@
+import {visualClock} from './utils/visualClock'
+import { glyphOffset } from '../shared/lyricMotion'
 import { lyricBlock, visibleGlyphs, type LyricBlock } from '../shared/lyricLayout'
 import { useEffect, useRef, useState } from 'react'
 
@@ -24,7 +26,7 @@ interface PushedLyrics {
   loading?: boolean
 }
 
-interface OverlayCfg { color: string; stroke: string; fontSize: number; glow: boolean; position?: 'top' | 'center' | 'bottom' }
+interface OverlayCfg { shake?:number; color: string; stroke: string; fontSize: number; glow: boolean; position?: 'top' | 'center' | 'bottom' }
 
 declare global {
   interface Window {
@@ -83,7 +85,6 @@ function makeCharSprite(ch: string, fontPx: number, color: string, stroke: strin
   return cv
 }
 
-interface Shake { x: number; y: number; tx: number; ty: number }
 interface FadingLine {
   sprite: HTMLCanvasElement
   alpha: number
@@ -162,28 +163,29 @@ export function OverlayApp(): JSX.Element {
     let charSprites: HTMLCanvasElement[] = []
     let lineSprite: HTMLCanvasElement | null = null
     let linePad = GLOW_PAD + SHADOW_OFF
-    const shakes: Shake[] = []
     const fading: FadingLine[] = []
-    let shakeTimer = 0
     let fadeTimer = 0
     let lastDrawn = 0
 
-    const drawTranslation = (c:CanvasRenderingContext2D,b:LyricBlock,cfg:OverlayCfg,x:number,y:number) => {
-      if(!b.translation.length)return
+    const drawTranslation = (c:CanvasRenderingContext2D,b:LyricBlock,cfg:OverlayCfg,x:number,y:number,at?:number) => {
+      if(!b.second.length)return
       c.save()
       c.font=fontOf(b.translationSize)
-      c.textAlign='center'
+      c.textAlign='left'
       c.textBaseline='alphabetic'
       c.lineJoin='round'
-      c.lineWidth=Math.max(2,b.translationSize/9)
-      c.strokeStyle='rgba(0,8,16,.86)'
+      c.lineWidth=Math.max(1.5,b.translationSize/11)
+      c.strokeStyle='rgba(0,8,16,.84)'
       c.fillStyle=cfg.color
-      for (const row of b.translation) {
-        c.strokeText(row.text, x+b.width/2, y+row.baseline, b.width)
-        c.fillText(row.text, x+b.width/2, y+row.baseline, b.width)
+      for (const [i,g] of b.second.entries()) {
+        const d=at===undefined?{x:0,y:0}:glyphOffset(i,at,b.translationSize,cfg.shake,1)
+        const left=x+g.x+d.x, base=y+g.baseline+d.y
+        c.strokeText(g.char,left,base)
+        c.fillText(g.char,left,base)
       }
       c.restore()
     }
+
     const buildLineSprites = (cfg: OverlayCfg,b:LyricBlock) => {
       charSprites = chars.map(ch => makeCharSprite(ch, fontPx, cfg.color, cfg.stroke, cfg.glow))
       const pad=GLOW_PAD+SHADOW_OFF
@@ -298,8 +300,6 @@ export function OverlayApp(): JSX.Element {
           const relX = (anchor.x + totalW / 2 - W / 2) / (W / 2)
           const relY = (anchor.y - H / 2) / (H / 2)
           persp = block.rowCount>1 ? {px:0,py:0,sx:1} : { px: 0.00005 * relX, py: 0.0003 * relY, sx: 1 + 0.03 * Math.max(0, relX) }
-          shakes.length = 0
-          for (let i = 0; i < chars.length; i++) shakes.push({ x: 0, y: 0, tx: 0, ty: 0 })
           buildLineSprites(cfg,block)
         }
       }
@@ -307,17 +307,6 @@ export function OverlayApp(): JSX.Element {
       if (cur >= 0) {
         const duration = (lines[cur+1]?.timeMs ?? Infinity)-lines[cur].timeMs
         charShown=visibleGlyphs(chars.length,posMs-lines[cur].timeMs,duration)
-      }
-
-      // ---- 抖动(143ms 节拍) ----
-      if (!paused && now - shakeTimer > 143) {
-        shakeTimer = now
-        for (const sh of shakes) {
-          sh.tx = Math.random() * 4 - 2
-          sh.ty = Math.random() * 4 - 2
-          sh.x += (sh.tx - sh.x) * 0.3
-          sh.y += (sh.ty - sh.y) * 0.3
-        }
       }
 
       // ---- 淡出行更新(30ms 节拍) ----
@@ -352,35 +341,35 @@ export function OverlayApp(): JSX.Element {
             const fw = Math.min(1.6, Math.max(0.6, 1 + persp.px * rx + persp.py * ry))
             const dx = anchor.x + (persp.sx * rx) / fw
             const dy = anchor.y + ry / fw
-            const jx = shakes[i]?.x ?? 0
-            const jy = shakes[i]?.y ?? 0
+            const {x:jx,y:jy}=glyphOffset(i,posMs,fontPx,cfg.shake)
             ctx.drawImage(
               sp,
               dx + jx - GLOW_PAD / fw, dy + jy - GLOW_PAD / fw,
               sp.width / fw, sp.height / fw,
             )
           }
-          drawTranslation(ctx,block,cfg,anchor.x,anchor.y)
+          drawTranslation(ctx,block,cfg,anchor.x,anchor.y,posMs)
         }
       }
       return !paused || fading.length > 0
     }
 
     // ---- 循环驱动:闲置自动停机,数据变化唤醒 ----
+    const clock=visualClock()
     let rafActive = false
     const frame = () => {
       if (stopped || !rafActive) return
-      if (render()) requestAnimationFrame(frame)
+      if (render()) clock.next(frame)
       else rafActive = false
     }
     wakeRef.current = () => {
       if (!stopped && !rafActive) {
         rafActive = true
-        requestAnimationFrame(frame)
+        clock.next(frame)
       }
     }
     wakeRef.current()
-    return () => { stopped = true; rafActive = false; wakeRef.current = () => {}; ro.disconnect() }
+    return () => { stopped = true; clock.cancel(); rafActive = false; wakeRef.current = () => {}; ro.disconnect() }
   }, [ready])
 
   return (

@@ -42,8 +42,8 @@ export function AddToPlaylistDialog({song,onClose}:{song:Song;onClose:()=>void})
   </dialog>
 }
 
-const services:Record<string,string>={wy:'网易云',kw:'酷我',kg:'酷狗',tx:'QQ 音乐'}
-export function SongTable({songs,remove}:{songs:Song[];remove?:(s:Song)=>void}){
+const services:Record<string,string>={nav:'Navidrome',audius:'Audius',wy:'网易云',kw:'酷我',kg:'酷狗',tx:'QQ 音乐'}
+export function SongTable({songs,remove,compact=false,queue}:{songs:Song[];remove?:(s:Song)=>void;compact?:boolean;queue?:Song[]}){
   const current=useStore(s=>s.current?.key)
   const playing=useStore(s=>s.playing)
   const [adding,add]=useState<Song|null>(null)
@@ -56,12 +56,12 @@ export function SongTable({songs,remove}:{songs:Song[];remove?:(s:Song)=>void}){
       else {await window.glass.enqueue(s,state.quality);state.showToast('已加入下载队列')}
     }catch{state.showToast('操作未完成，请检查权限与目录')}
   }
-  return <section className="tracks" aria-label="歌曲列表">
+  return <section className={'tracks'+(compact?' compact':'')} aria-label="歌曲列表">
     <div className="song-head"><span>#</span><span>曲目</span><span>专辑</span><span>时长</span><span>操作</span></div>
     {songs.slice(0,count).map((song,n)=>{
       const active=current===song.key, local=song.key.startsWith('local:')
       const info=local?song.key.split('.').pop()?.toUpperCase():Array.from(new Set(song.origins.map(o=>services[o.platform]).filter(Boolean))).join(' / ')
-      const play=()=>void useStore.getState().play(song,songs)
+      const play=()=>void useStore.getState().play(song,queue??songs)
       return <div key={song.key+n} className={'song-row'+(active?' current':'')} onDoubleClick={play}>
         <span className="song-index">{active&&playing?<Disc3 className="spin" size={15}/>:String(n+1).padStart(2,'0')}</span>
         <button className="song-identity" onDoubleClick={e=>e.stopPropagation()} onClick={play} title={song.name+' · '+song.artist}>
@@ -74,7 +74,7 @@ export function SongTable({songs,remove}:{songs:Song[];remove?:(s:Song)=>void}){
           <LikeButton song={song}/>
           <button title="下一首播放" onClick={()=>useStore.getState().nextInQueue(song)}><ListEnd/></button>
           <button title="加入歌单" onClick={()=>add(song)}><ListPlus/></button>
-          <button title={local?'在文件夹中显示':'下载已获授权的歌曲'} onClick={()=>void download(song)}>{local?<FolderOpen/>:<Download/>}</button>
+          {!song.origins.some(o=>o.platform==='nav'||o.platform==='audius')&&<button title={local?'在文件夹中显示':'下载已获授权的歌曲'} onClick={()=>void download(song)}>{local?<FolderOpen/>:<Download/>}</button>}
           {remove&&<button title="从歌单移除" onClick={()=>remove(song)}><X/></button>}
         </div>
       </div>

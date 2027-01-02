@@ -1,163 +1,231 @@
-import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, ChevronLeft, ChevronRight, Cloud, LoaderCircle, LogOut, Play, QrCode, RefreshCw, Search } from 'lucide-react'
-import type { CloudList, NetEaseQR, NetEaseState } from '../../shared/netease'
-import { neteaseMessages } from '../../shared/netease'
-import { useStore } from '../stores/store'
-import { OfficialButton } from '../components/OfficialAccounts'
-import { Artwork } from '../components/Artwork'
-import { SongTable } from '../components/SongTable'
-import type { Song } from '../types'
+import {useEffect,useRef,useState} from 'react'
+import {ArrowLeft,ArrowRight,Cloud,FolderHeart,Heart,Library,LoaderCircle,LogOut,Play,QrCode,RefreshCw,Search,ShieldCheck,UserRound,WifiOff,X} from 'lucide-react'
+import {neteaseMessages,type CloudList,type NetEaseQR,type NetEaseState} from '../../shared/netease'
+import {useStore} from '../stores/store'
+import {OfficialButton} from '../components/OfficialAccounts'
+import {Artwork} from '../components/Artwork'
+import {SongTable} from '../components/SongTable'
+import type {Song} from '../types'
 
-function messageOf(error: unknown) {
-  return Object.values(neteaseMessages).find(v => String(error).includes(v)) ?? neteaseMessages.offline
-}
-const empty: NetEaseState = { connected:false }
+const messageOf=(e:unknown)=>Object.values(neteaseMessages).find(m=>String(e).includes(m))??neteaseMessages.offline
+type Selection={id?:string;title:string;cover?:string}
+type Phase='idle'|'checking'|'offline'|'connecting'|'ready'
+const empty:NetEaseState={connected:false}
+const merge=<T,>(left:T[],right:T[],key:(v:T)=>string)=>Array.from(new Map([...left,...right].map(s=>[key(s),s])).values())
 
-export function NetEaseView({visible=true}:{visible?:boolean}={}) {
-  const [account, setAccount] = useState<NetEaseState>(empty)
-  const [qr, setQr] = useState<NetEaseQR>()
-  const [busy, setBusy] = useState(false)
-  const [note, setNote] = useState('')
-  const [keyword, setKeyword] = useState('')
-  const [lists, setLists] = useState<CloudList[]>([])
-  const [songs, setSongs] = useState<Song[]>([])
-  const [detail, setDetail] = useState<{id?:string;title:string}>()
-  const [page, setPage] = useState(1)
-  const [more, setMore] = useState(false)
-  const epoch = useRef(0)
-  const alive = useRef(false)
-  const api = window.glass.netease
-
-  const read = async (target?:typeof detail, at=1) => {
-    const id=++epoch.current
-    setBusy(true); setNote(''); setDetail(target); setPage(at); setMore(false); setSongs([]); setLists([])
-    try {
-      if (target) {
-        const data=target.id ? await api.songs(target.id, at) : await api.search(target.title, at)
-        if(id!==epoch.current)return
-        setSongs(data.songs);setMore(data.more)
-      } else {
-        const data=await api.playlists(at)
-        if(id!==epoch.current)return
-        setLists(data.lists);setMore(data.more)
-      }
-    } catch(e) { if(id===epoch.current)setNote(messageOf(e)) }
-    finally { if(id===epoch.current)setBusy(false) }
+export function NetEaseView({visible=true}:{visible?:boolean}={}){
+  const api=window.glass.netease
+  const [account,setAccount]=useState<NetEaseState>(empty)
+  const [phase,mark]=useState<Phase>('checking')
+  const [qr,setQr]=useState<NetEaseQR>()
+  const [remaining,seconds]=useState(0)
+  const [note,explain]=useState('')
+  const [query,setQuery]=useState('')
+  const [lists,list]=useState<CloudList[]>([])
+  const [songs,tracks]=useState<Song[]>([])
+  const [selected,select]=useState<Selection>()
+  const [page,setPage]=useState(1)
+  const [more,setMore]=useState(false)
+  const [total,setTotal]=useState<number>()
+  const [missing,unavailable]=useState(0)
+  const [busy,setBusy]=useState(false)
+  const [progress,showProgress]=useState<number>()
+  const [filter,filterLists]=useState<'all'|'owned'|'saved'>('all')
+  const [needle,setNeedle]=useState('')
+  const epoch=useRef(0)
+  const leaving=useRef(false)
+  const session=useRef(0)
+  const verifiedAt=useRef(0)
+  const toast=useStore(s=>s.showToast)
+  const request=(item:Selection,n:number,force=false)=>item.id?api.collection(item.id,n,force):api.search(item.title,n)
+  const reset=()=>{
+    ++epoch.current
+    setQuery('');list([]);tracks([]);select(undefined);setPage(1);setMore(false);setBusy(false)
+    setTotal(undefined);showProgress(undefined);unavailable(0);setNeedle('');filterLists('all')
   }
-
+  async function load(item?:Selection,n=1,reload=false){
+    const stamp=++epoch.current
+    select(item);explain('');setBusy(true);showProgress(undefined)
+    if(n===1){tracks([]);setMore(false);setTotal(undefined);unavailable(0);setNeedle('');if(!item)list([])}
+    try {
+      if(!item){
+        const result=await api.playlists(n)
+        if(epoch.current!==stamp)return
+        list(old=>n===1?result.lists:merge(old,result.lists,p=>p.id))
+        setMore(result.more && result.lists.length>0)
+      }else{
+        const r=await request(item,n,reload)
+        if(epoch.current!==stamp)return
+        tracks(old=>n===1?r.songs:merge(old,r.songs,s=>s.key));setTotal(r.total);setMore(r.more)
+        unavailable(prev=>(n===1?0:prev)+(r.unavailable||0))
+      }
+      setPage(n)
+    }catch(e){if(stamp===epoch.current)explain(messageOf(e))}
+    finally{if(stamp===epoch.current)setBusy(false)}
+  }
+  async function verify(refresh=false){
+    const ticket=++session.current
+    ++epoch.current;setBusy(false);showProgress(undefined)
+    mark('checking');explain('')
+    try{
+      const next=await api.verify()
+      if(ticket!==session.current || leaving.current)return
+      setAccount(next)
+      if(!next.connected){mark('idle');reset();return}
+      verifiedAt.current=Date.now()
+      mark('ready')
+      if(refresh || (!lists.length&&!selected))await load(selected,1,refresh)
+    }catch(e){
+      if(session.current!==ticket||leaving.current)return
+      const state=await api.state().catch(()=>empty)
+      if(session.current!==ticket||leaving.current)return
+      setAccount(state);mark(state.connected?'offline':'idle');explain(messageOf(e))
+    }
+  }
   useEffect(()=>{
-    alive.current=true
-    let current=true,changed=false
-    const update = (state: NetEaseState) => {
+    leaving.current=false
+    let current=true
+    const off=api.onChange(next=>{
       if(!current)return
-      ++epoch.current
-      setAccount(state);setNote('');setQr(undefined);setBusy(false)
-      setKeyword('');setLists([]);setSongs([]);setDetail(undefined)
-      if (state.connected) void read()
-      else void useStore.getState().refreshSettings()
-    }
-    const unsubscribe=api.onChange(s=>{changed=true;update(s)})
-    void api.state().then(s=>{if(!changed)update(s)}).catch(()=>setNote(neteaseMessages.offline))
-    return ()=>{ current=false;alive.current=false;epoch.current++;unsubscribe() }
+      ++session.current;reset();setQr(undefined);setAccount(next)
+      if(next.connected){
+        verifiedAt.current=Date.now();mark('ready');explain('');void load()
+      }else{
+        mark('idle');explain(neteaseMessages.expiredLogin);void useStore.getState().refreshSettings()
+      }
+    })
+    void verify()
+    return ()=>{current=false;leaving.current=true;session.current++;epoch.current++;off()}
   },[api])
-
   useEffect(()=>{
-    if (!qr) return
-    let active=true, timer:ReturnType<typeof setTimeout>
-    const poll=async()=>{
-      if(!active)return
-      if(Date.now()>=qr.expiresAt){ setQr(undefined);setNote(neteaseMessages.expired);return }
-      try {
-        const result=await api.poll(qr.id)
-        if (!active || result==='connected')return
-        if(result==='expired'){setQr(undefined);setNote(neteaseMessages.expired);return}
-        setNote(result==='confirm'?'请在手机上确认登录':'请用网易云音乐 App 扫码')
-      } catch(e) { if(active)setNote(messageOf(e)) }
-      if(active)timer=setTimeout(poll,2600)
+    if(visible && account.connected && phase==='ready' && Date.now()-verifiedAt.current>60000) void verify()
+    if(!visible&&progress!==undefined){epoch.current++;showProgress(undefined);setBusy(false)}
+    if(!visible&&qr){setQr(undefined);explain('');mark('idle')}
+  },[visible,qr])
+  useEffect(()=>{
+    if(!qr)return
+    let valid=true,timer:ReturnType<typeof setTimeout>
+    const update=()=>seconds(Math.max(0,Math.ceil((qr.expiresAt-Date.now())/1000)))
+    update()
+    const clock=setInterval(update,1000)
+    async function poll(){
+      if(!valid||!qr)return
+      try{
+        const code=Date.now()<qr.expiresAt?await api.poll(qr.id):'expired'
+        if(!valid)return
+        if(code==='expired'){setQr(undefined);explain(neteaseMessages.expired);return}
+        if(code==='connected')return
+        explain(code==='confirm'?'扫码成功，请在手机确认':'请用网易云音乐 App 扫码')
+        timer=setTimeout(poll,2100)
+      }catch(e){if(valid){setQr(undefined);explain(messageOf(e))}}
     }
-    timer=setTimeout(poll,2200)
-    return ()=>{active=false;clearTimeout(timer);void api.cancel(qr.id).catch(()=>{})}
+    timer=setTimeout(poll,1700)
+    return ()=>{valid=false;clearTimeout(timer);clearInterval(clock);void api.cancel(qr.id).catch(()=>{})}
   },[qr,api])
 
-  useEffect(()=>{
-    if(!visible && qr) { setQr(undefined);setNote('') }
-  },[visible,qr])
-  async function connect(type:'qr'|'web') {
-    const id=++epoch.current
-    setBusy(true); setNote('');setQr(undefined)
-    try {
-      if(type==='web')await api.useWebsite()
-      else {
-        const code=await api.begin()
-        if(!alive.current || epoch.current!==id) {void api.cancel(code.id);return}
-        setQr(code);setNote('请用网易云音乐 App 扫码')
+  async function connect(method:'web'|'qr'){
+    const ticket=++session.current
+    setQr(undefined);mark('connecting');explain('')
+    try{
+      if(method==='web')await api.useWebsite()
+      else{
+        const result=await api.begin()
+        if(ticket!==session.current||leaving.current){void api.cancel(result.id);return}
+        setQr(result);explain('请用网易云音乐 App 扫码')
       }
-    } catch(e) {
-      if(alive.current && id===epoch.current) setNote(type==='web'?
-        '未确认官网登录状态，请先登录官网窗口，或改用扫码连接。':messageOf(e))
-    } finally {if(alive.current && id===epoch.current)setBusy(false)}
+    }catch(e){if(ticket===session.current)explain(method==='web'&&messageOf(e)===neteaseMessages.login?
+      '未确认官网登录状态，请先登录内置官网，或使用扫码连接。':messageOf(e))}
+    finally{if(ticket===session.current)mark('idle')}
+  }
+  async function playAll(){
+    if(!selected || busy)return
+    const ticket=++epoch.current
+    const intent=useStore.getState().current
+    setBusy(true);explain('')
+    let rows=songs, n=page, next=more, skipped=missing
+    showProgress(rows.length)
+    try {
+      while(next){
+        if(n>=500)throw Error()
+        const r=await request(selected,++n)
+        if(ticket!==epoch.current)return
+        const combined=merge(rows,r.songs,s=>s.key)
+        if(combined.length===rows.length&&!r.unavailable&&r.more)throw Error()
+        rows=combined;next=r.more;skipped+=r.unavailable||0
+        tracks(rows);setPage(n);setMore(next);unavailable(skipped);showProgress(rows.length)
+      }
+      if(ticket!==epoch.current || !rows.length || useStore.getState().current?.key!==intent?.key)return
+      if(skipped)toast('有 '+skipped+' 条不可用，保留其余曲目的原顺序')
+      void useStore.getState().play(rows[0],rows)
+    }catch(e){if(ticket===epoch.current)explain(messageOf(e))}
+    finally{if(ticket===epoch.current){showProgress(undefined);setBusy(false)}}
+  }
+  const disconnect=async()=>{
+    ++session.current;reset()
+    try{await api.logout();explain('');toast('已断开网易云连接')}catch{explain('请稍后重试断开连接')}
   }
 
-  const show=useStore(s=>s.showToast)
-  const openSources=useStore(s=>s.setView)
-  if (!account.connected) return <section className="cloud-view">
-    <h1>我的网易云</h1>
+  if(phase==='checking')return <div role="status" className="empty"><LoaderCircle className="spin"/>正在向网易云核验账号…</div>
+  if(!account.connected)return <section className="cloud-view page">
+    <div className="page-head"><div><span className="eyebrow">NETEASE MUSIC</span><h1>我的网易云</h1></div></div>
     <div className="cloud-welcome">
-      <div className="cloud-intro">
-        <span className="cloud-symbol"><Cloud size={30}/></span>
-        <h2>把你的歌单带到聆</h2>
-        <p>连接后可浏览歌单、搜索、播放，并在账号有下载权限时保存歌曲。登录只用于网易云，不向第三方音源传递凭据。</p>
-        <div className="cloud-commands">
-          <button className="mini-btn primary ncm-scan" disabled={busy} onClick={()=>void connect('qr')}><QrCode size={16}/>{qr?'刷新二维码':'扫码连接'}</button>
-          <button className="mini-btn ncm-web" disabled={busy} onClick={()=>void connect('web')}>连接已登录的官网</button>
-        </div>
-        <p className="cloud-detail">使用官网会话时，聆会通过内置官网窗口向网易云核验账号。未在该窗口登录时，请先打开官网或直接扫码。</p>
+      <div className="cloud-intro"><span className="cloud-symbol"><Cloud/></span>
+        <h2>在聆里听你的歌单</h2>
+        <p>连接后可以打开喜欢的音乐、创建和收藏的歌单、音乐云盘。在线播放和下载分别检查账号权限。</p>
+        <div className="cloud-commands"><button disabled={phase==='connecting'} className="mini-btn primary ncm-scan" onClick={()=>void connect('qr')}>
+          <QrCode/>{qr?'刷新二维码':'扫码连接'}</button>
+          <button className="mini-btn ncm-web" disabled={phase==='connecting'} onClick={()=>void connect('web')}>连接已登录的官网</button></div>
+        <p className="cloud-detail">已经登录内置官网？点击上方连接按钮验证。也可以直接扫码，不用粘贴 Cookie。</p>
         <OfficialButton target={{site:'wy'}}/>
       </div>
       <div className="cloud-code" aria-live="polite">
-        {busy ? <LoaderCircle size={28} className="spin"/> : qr
-          ? <img src={qr.image} alt="网易云账号授权二维码" draggable={false} />
-          : <Cloud size={68} strokeWidth={1.25}/>}
-        <strong>{busy?'正在连接网易云…':note||'仅在你的设备上完成登录'}</strong>
-        {qr && <button className="mini-btn" onClick={()=>{setQr(undefined);setNote('')}}>取消扫码</button>}
+        {phase==='connecting'?<LoaderCircle className="spin"/>:qr?<img src={qr.image} draggable={false} alt="网易云音乐登录二维码"/>:<QrCode size={74} strokeWidth={1.25}/>}
+        <b>{phase==='connecting'?'正在连接…':note||'扫码后在手机确认'}</b>
+        {qr&&<><small>剩余 {remaining} 秒 · 切换页面会取消本次扫码</small><button className="mini-btn" onClick={()=>{setQr(undefined);explain('')}}>取消扫码</button></>}
       </div>
     </div>
-    <p className="cloud-help">接口来自 NeteaseCloudMusicApi-Restored。实际曲库、音质和下载权限以平台返回为准。请勿分享二维码、密码或登录信息。</p>
+    <p className="hint"><ShieldCheck size={15}/> 使用 NeteaseCloudMusicApi-Restored。凭据由本机管理，不传递给社区脚本。</p>
   </section>
 
-  return <section className="cloud-view">
-    <div className="cloud-account">
-      <div><h1>{account.nickname}</h1>
-        <p>网易云已连接 · {account.method==='qr'?'扫码授权':'官网会话'}{account.persistent?'':' · 仅本次运行有效'}</p>
+  const visibleLists=lists.filter(v=>filter==='all'||(filter==='saved'?v.subscribed:!v.subscribed))
+  const shown=needle?songs.filter(s=>(s.name+' '+s.artist+' '+s.album).toLowerCase().includes(needle.trim().toLowerCase())):songs
+  return <section className="cloud-view page">
+    <header className="cloud-account">
+      <Artwork src={account.avatar} fallback={<UserRound/>}/>
+      <div><h2>{account.nickname}</h2><p>{phase==='offline'?'会话待验证':account.method==='qr'?'扫码授权':'官网会话'} · {account.persistent?'系统加密保存':'仅本次运行'}</p></div>
+      <div className="spacer"/><button className="icon-btn" title="重新验证登录并刷新" onClick={()=>void verify(true)}><RefreshCw/></button>
+      <button className="mini-btn ncm-disconnect" onClick={()=>void disconnect()}><LogOut/>断开</button>
+    </header>
+    {phase==='offline'?<div className="empty"><WifiOff/>{note}<button className="mini-btn" onClick={()=>void verify(true)}>重新验证</button></div>:<>
+      <form className="cloud-search" onSubmit={e=>{e.preventDefault();if(query.trim())void load({title:query.trim()})}}>
+        <Search size={16}/><input aria-label="在网易云搜索" maxLength={140} placeholder="只在网易云曲库中搜索" value={query} onChange={e=>setQuery(e.target.value)}/>
+        <button className="mini-btn primary" disabled={!query.trim()}>搜索</button>
+      </form>
+      <div className="cloud-links">
+        <button aria-pressed={!selected} onClick={()=>void load()}><Library/>我的歌单</button>
+        <button aria-pressed={selected?.id==='liked'} onClick={()=>void load({id:'liked',title:'喜欢的音乐'})}><Heart/>喜欢的音乐</button>
+        <button aria-pressed={selected?.id==='cloud'} onClick={()=>void load({id:'cloud',title:'音乐云盘'})}><Cloud/>音乐云盘</button>
       </div>
-      <div className="spacer"/>
-      <button className="mini-btn" onClick={()=>openSources('sources')}>音源中心</button>
-      <button className="mini-btn ncm-disconnect" onClick={async()=>{
-        try {await api.logout();show('已断开网易云连接')} catch {show('断开失败，请重试')}
-      }}><LogOut size={15}/>断开连接</button>
-    </div>
-    <form className="cloud-search" onSubmit={e=>{e.preventDefault();const q=keyword.trim();if(q)void read({title:q})}}>
-      <Search size={17}/><input aria-label="在网易云搜索" value={keyword} maxLength={120} placeholder="搜索网易云歌曲、歌手" onChange={e=>setKeyword(e.target.value)}/>
-      <button className="mini-btn primary" type="submit" disabled={!keyword.trim()}>搜索</button>
-    </form>
-    <div className="cloud-account">
-      {detail && <button className="icon-btn" aria-label="返回我的歌单" onClick={()=>void read()}><ArrowLeft size={17}/></button>}
-      <h2>{detail?.title||'我的歌单'}</h2>
-      <button className="icon-btn" title="刷新" disabled={busy} onClick={()=>void read(detail,page)}><RefreshCw size={16}/></button>
-      <div className="spacer"/>
-      {songs.length>0 && <button className="mini-btn primary" onClick={()=>void useStore.getState().play(songs[0],songs)}><Play size={14}/>播放本页</button>}
-    </div>
-    {busy?<div className="empty-state"><LoaderCircle size={22} className="spin"/></div>:note ?
-      <div className="empty-state" role="alert">{note}<button className="mini-btn" onClick={()=>void read(detail,page)}>重试</button></div>
-      : detail ? songs.length?<SongTable songs={songs}/>:<div className="empty-state">本页没有匹配的歌曲</div>
-      : lists.length?<div className="cloud-lists">{lists.map(item=><button key={item.id} className="playlist-tile" onClick={()=>void read(item.id?{id:item.id,title:item.name}:undefined)}>
-          <span className="tile-cover"><Artwork src={item.cover}/></span>
-          <span><strong>{item.name}</strong><small>{item.size} 首</small></span>
-        </button>)}</div>:<div className="empty-state">本页暂无歌单</div>}
-    {(more || page>1) && <div className="cloud-pages">
-      <button className="mini-btn" disabled={busy||page<=1} onClick={()=>void read(detail,page-1)}><ChevronLeft size={15}/>上一页</button>
-      <span>第 {page} 页</span>
-      <button className="mini-btn" disabled={busy||!more} onClick={()=>void read(detail,page+1)}>下一页<ChevronRight size={15}/></button>
-    </div>}
+      {note&&<div className="issue">{note}<button onClick={()=>void load(selected,1,true)}>重试</button></div>}
+      {selected?<><div className="cloud-detail-head">
+        <button className="icon-btn" title="返回歌单" onClick={()=>void load()}><ArrowLeft/></button>
+        {selected.cover&&<Artwork src={selected.cover}/>}
+        <div><h2>{selected.id?selected.title:'“'+selected.title+'”'}</h2><small>已载入 {songs.length}{total!==undefined?' / '+total:''} 首{missing?' · '+missing+' 条不可用':''}</small></div>
+        <div className="spacer"/>
+        {progress!==undefined?<button className="mini-btn" onClick={()=>{epoch.current++;showProgress(undefined);setBusy(false)}}><X/>停止载入 · {progress}</button>:
+          <button className="mini-btn primary play-all" disabled={busy||!songs.length} onClick={()=>void playAll()}><Play fill="currentColor"/>播放全部</button>}
+      </div>
+      {!!songs.length&&<div className="collection-commands"><button className="mini-btn" onClick={()=>useStore.setState({playlistAction:{kind:'save',songs:shown,keyword:selected.title}})} disabled={!shown.length}><FolderHeart/>保存已显示曲目</button>
+        <div className="spacer"/><label className="filter-search"><Search size={15}/><input placeholder="筛选已载入曲目" value={needle} onChange={e=>setNeedle(e.target.value)}/></label></div>}
+      {shown.length?<SongTable songs={shown}/>:!busy&&!note&&<div className="empty">暂无匹配的曲目</div>}</>:
+      <><div className="section-head"><h2>我的歌单</h2><div className="tabs">{(['all','owned','saved'] as const).map((k,i)=>
+        <button key={k} onClick={()=>filterLists(k)} aria-pressed={filter===k}>{['全部','我创建的','我收藏的'][i]}</button>)}</div></div>
+      <div className="cloud-lists collection-grid">{visibleLists.map((v,i)=><button key={v.id} className={'playlist-tile tone-'+i%5} onClick={()=>void load({id:v.id,title:v.name,cover:v.cover})}>
+        <span className="tile-cover"><Artwork src={v.cover} fallback={<span className="art-initial">{Array.from(v.name)[0]}</span>}/></span>
+        <strong className="truncate">{v.name}</strong><small>{v.size} 首 {v.subscribed?' · 已收藏':''}</small></button>)}</div>
+      {!visibleLists.length&&!busy&&!note&&<div className="empty">暂无歌单</div>}</>}
+      {busy&&progress===undefined&&<div className="empty"><LoaderCircle className="spin"/>正在读取…</div>}
+      {more&&!busy&&<button className="mini-btn more" onClick={()=>void load(selected,page+1)}>继续载入 <ArrowRight/></button>}
+    </>}
   </section>
 }

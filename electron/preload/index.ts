@@ -23,7 +23,25 @@ const overlayControls = {
 }
 
 const api = {
+  collections:{
+    onRevoke:(cb:(id:string)=>void)=>{
+      const f=(_e:unknown,id:string)=>cb(id)
+      ipcRenderer.on('catalog:revoke',f)
+      return ()=>ipcRenderer.removeListener('catalog:revoke',f)
+    },
+    state:()=>ipcRenderer.invoke('catalog:state'),
+    connect:(input:unknown)=>ipcRenderer.invoke('catalog:connect',input),
+    check:()=>ipcRenderer.invoke('catalog:check'),
+    disconnect:()=>ipcRenderer.invoke('catalog:disconnect'),
+    browse:(q:string,page:number)=>ipcRenderer.invoke('catalog:browse',q,page),
+    playlists:()=>ipcRenderer.invoke('catalog:playlists'),
+    playlist:(id:string)=>ipcRenderer.invoke('catalog:playlist',id),
+    searchAudius:(q:string,page:number)=>ipcRenderer.invoke('catalog:audius',q,page),
+    audiusEnabled:(on:boolean)=>ipcRenderer.invoke('catalog:enabled',on)
+  },
   netease: {
+    verify:()=>ipcRenderer.invoke('ncm:verify'),
+    collection:(id:string,page:number,refresh=false)=>ipcRenderer.invoke('ncm:collection',id,page,refresh),
     state: () => ipcRenderer.invoke('ncm:state'),
     useWebsite: () => ipcRenderer.invoke('ncm:website'),
     begin: () => ipcRenderer.invoke('ncm:begin'),

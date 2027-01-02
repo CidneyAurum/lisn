@@ -1,3 +1,5 @@
+import {installCollections} from './collections'
+import {NAV,AUDIUS} from '../../shared/collections'
 import { installNetease } from './netease'
 import { NETEASE_ID } from '../../shared/netease'
 import { registerOfficialPages } from './officialPages'
@@ -165,7 +167,20 @@ app.whenReady().then(async () => {
   })
   if (!account.state().connected && settings.get().pinnedProviderId === NETEASE_ID)
     settings.patch({mode:'auto', pinnedProviderId:null})
-  const registry = new SourceRegistry(lx, mf, account)
+  const collections=installCollections(settings,()=>win,(id,disabled)=>{
+    mediaServer.revokeProvider(id)
+    downloads.cancelProvider(id)
+    if(disabled && settings.get().pinnedProviderId===id){
+      settings.patch({mode:'auto',pinnedProviderId:null})
+      registry.mode='auto'
+    }
+    win?.webContents.send('catalog:revoke',id)
+    refreshSources()
+  })
+  const pin=settings.get().pinnedProviderId
+  if((pin===NAV && !collections.nav.state().connected) || (pin===AUDIUS && !collections.publicEnabled()))
+    settings.patch({mode:'auto',pinnedProviderId:null})
+  const registry = new SourceRegistry(lx, mf, account,collections)
   registry.mode = settings.get().mode
   // 窗口可见前先注册内置和本地模板源；插件就绪后再补充。
   const templatesForPlayback = () => readState<{ templates: HttpSourceConfig[] }>(templatesPath, 'templates')?.templates ?? []

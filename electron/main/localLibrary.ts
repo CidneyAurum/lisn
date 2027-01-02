@@ -1,3 +1,6 @@
+import { parseFile } from 'music-metadata'
+import { sameVersion } from './sources/catalog'
+import type { Song } from './sources/spi'
 import { promises as io, realpathSync, statSync, lstatSync } from 'node:fs'
 import path from 'node:path'
 import { readState, replaceText } from './stateFiles'
@@ -12,6 +15,11 @@ const inside = (root:string,file:string) => {
 type Sources={folders:string[];files:string[]}
 export class LocalLibrary {
   private refs:Sources
+  private epoch=0
+  private current:LibraryFile[]=[]
+  private cache=new Map<string,LibraryFile>()
+  private inFlight?:ReturnType<LocalLibrary['read']>
+  private scannedAt=0
   constructor(private stateFile:string,private download:()=>string) {
     const saved=readState<Sources>(stateFile)
     const valid=(xs?:string[])=>Array.isArray(xs)?xs.filter(x=>typeof x==='string'&&path.isAbsolute(x)):[]
@@ -20,6 +28,7 @@ export class LocalLibrary {
   private save(next:Sources){
     replaceText(this.stateFile,JSON.stringify({schemaVersion:1,...next}))
     this.refs=next
+    this.epoch++;this.current=[];this.scannedAt=0;this.inFlight=undefined
   }
   // Only the native file dialog can add paths. Playlists cannot grant access.
   add(chosen:string[],directory:boolean) {
@@ -54,7 +63,35 @@ export class LocalLibrary {
     if(!permitted || !audio(actual) || !statSync(actual).isFile())throw Error('文件未加入音乐库')
     return actual
   }
-  async scan() {
+  async scan():ReturnType<LocalLibrary['read']> {
+    if(this.inFlight)return this.inFlight
+    const epoch=this.epoch
+    const run=this.read()
+    this.inFlight=run
+    try{
+      const result=await run
+      if(epoch!==this.epoch)return await this.scan()
+      this.current=result.files
+      this.cache=new Map(result.files.map(f=>[f.filePath,f]))
+      this.scannedAt=Date.now()
+      return result
+    }finally{if(this.inFlight===run)this.inFlight=undefined}
+  }
+  invalidate(){
+    this.epoch++;this.current=[];this.scannedAt=0;this.inFlight=undefined
+  }
+  async match(song:Song){
+    if(!song.durationMs && !song.album)return
+    if(!this.scannedAt || Date.now()-this.scannedAt>45000) await this.scan()
+    const hits=this.current.filter(f=>sameVersion(song,{...f,origins:[],key:'local:'+f.filePath}))
+    if(hits.length!==1)return
+    const found=hits[0]
+    const actual=this.resolve(found.filePath)
+    const stat=await io.stat(actual)
+    if(stat.mtimeMs!==found.mtime||stat.size!==found.size)return
+    return found
+  }
+  private async read() {
     const refs=this.refs,dir=this.download()
     const files=new Map<string,LibraryFile>()
     let unavailable=0,limited=false
@@ -64,6 +101,8 @@ export class LocalLibrary {
       try{
         const st=await io.lstat(filePath)
         if(!st.isFile()||!st.size)return
+        const cached=this.cache.get(filePath)
+        if(cached && cached.mtime===st.mtimeMs && cached.size===st.size){files.set(filePath,cached);return}
         const ext=path.extname(filePath)
         const title=path.basename(filePath,ext)
         const sep=title.indexOf(' - ')
@@ -91,6 +130,22 @@ export class LocalLibrary {
       await visit(folder,0,true)
     }
     await visit(dir,0,false)
+    // Keep metadata parsing off the UI thread. Never modify the source file.
+    const work=[...files.values()].filter(f=>this.cache.get(f.filePath)!==f)
+    const worker=async()=>{
+      while(work.length){
+        const f=work.pop()!
+        try{
+          const {common,format}=await parseFile(f.filePath,{skipCovers:true,duration:false})
+          f.name=common.title?.trim().slice(0,250)||f.name
+          f.artist=common.artist?.trim().slice(0,250)||f.artist
+          f.album=common.album?.trim().slice(0,250)
+          if(format.duration && Number.isFinite(format.duration) && format.duration>0)
+            f.durationMs=Math.round(format.duration*1000)
+        }catch{/* Filename fallback for untagged and partially indexed files. */}
+      }
+    }
+    await Promise.all(Array.from({length:Math.min(4,work.length)},worker))
     return {dir,folders:refs.folders,singles:refs.files,files:[...files.values()].sort((a,b)=>b.mtime-a.mtime),unavailable,limited}
   }
 }
@@ -121,4 +176,9 @@ export async function siblingArt(file:string) {
       }catch{/* check next sidecar */}
     }
   }
+  try{
+    const {common}=await parseFile(file,{duration:false})
+    const pic=common.picture?.find(v=>v.data.byteLength<=4_000_000 && /^image\/(?:png|jpe?g|webp)$/i.test(v.format))
+    if(pic)return 'data:'+pic.format+';base64,'+Buffer.from(pic.data).toString('base64')
+  }catch{/* Embedded picture absent or unsupported. */}
 }

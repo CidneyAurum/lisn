@@ -168,7 +168,7 @@ async function inspect() {
   await until(async()=>await onOverlay("document.querySelector('canvas').dataset.index")!==before && await pixels()>25,'seek')
   test('暂停拖动后切句')
   await run('S().setFullPlayer(true);true')
-  await until(()=>run("document.querySelectorAll('.lyric-language button').length===3"),'mode controls')
+  await until(()=>run("document.querySelectorAll('.focus-frame .lyric-language button').length===3"),'mode controls')
   const change=async mode=>{
     await run("document.querySelector('[data-language="+mode+"]').click();true")
     await until(()=>run("S().settings.lyricLanguage==="+JSON.stringify(mode)),'saved mode')
@@ -250,7 +250,7 @@ async function inspect() {
   await until(async()=>await text()==='waiting' && await pixels()>25,'missing lyrics')
   test('无时间轴时显示曲目信息，不残留旧歌词')
   await run("S().setView('sources');true")
-  await until(()=>run("document.querySelectorAll('.callout button').length===2"),'official entry')
+  await until(()=>run("document.querySelectorAll('.official-actions button').length===2"),'official entry')
   await picture(main,'sources')
   assert.equal(await run("glass.openOfficial({site:'bad'}).then(()=>true,()=>false)"),false)
   if(live){await account('wy');await account('tx')}

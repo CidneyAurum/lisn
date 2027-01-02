@@ -13,6 +13,7 @@ export function PlaybackFeedback({ full = false }: { full?: boolean }) {
   const quality = useStore(s => s.quality)
   const sources = useStore(s => s.sources)
   const blocked = useStore(s => s.manualBlocked)
+  const pinned = useStore(s=>s.pinnedSourceId)
   if (!current) return null
   const local = current.key.startsWith('local:')
   const revealSources = () => {
@@ -27,10 +28,11 @@ export function PlaybackFeedback({ full = false }: { full?: boolean }) {
     return <div className={'playback-error' + (full ? ' inline' : '')} role="alert">
       <AlertCircle size={18} /><span>{failure === 'account' && error || failureLabel[failure]}</span>
       <div>
-        {failure === 'account' && <button className="mini-btn primary" onClick={() => {
+        {failure === 'account' && !/私人|Audius|此来源|录音版本/.test(error||'') && <button className="mini-btn primary" onClick={() => {
           useStore.setState({fullPlayer:false,view:'netease',queueOpen:false})
         }}>我的网易云</button>}
-        {blocked && <button className="mini-btn primary" onClick={() => void automatic()}>切回自动</button>}
+        {failure==='account' && /私人|原服务器/.test(error||'') && <button className="mini-btn" onClick={()=>useStore.getState().setView('server')}>管理私人曲库</button>}
+        {(blocked || (pinned && failure==='account')) && <button className="mini-btn primary" onClick={() => void automatic()}>切回自动</button>}
         <button className="mini-btn" onClick={() => useStore.getState().retryPlayback()}><RefreshCw size={13} />重试</button>
         <button className="mini-btn" onClick={revealSources}><Radio size={14} />{local ? '查看本地音乐' : '更换音源'}</button>
         {!full && officialTrack(current) && <OfficialButton target={officialTrack(current)!} compact />}
@@ -47,9 +49,9 @@ export function PlaybackFeedback({ full = false }: { full?: boolean }) {
   const source = sources?.providers.find(p => p.id === resolveInfo?.providerId)?.name ?? resolveInfo?.providerId
   const platformName = resolveInfo?.providerId === 'lx:pack-xinglan'
     ? ({kw:'酷我',wy:'网易云',tx:'QQ',kg:'酷狗'} as Record<string,string>)[resolveInfo.platform] : undefined
-  const selected = resolveInfo?.quality.toUpperCase()
+  const selected = resolveInfo?.quality==='original'?'原始音质':resolveInfo?.quality.toUpperCase()
   const label = local ? '本地 · ' + (current.key.split('.').pop()?.toUpperCase() || '音频')
-    : selected ? ([source,platformName].filter(Boolean).join(' / ') + ' · ' + selected + (selected !== quality.toUpperCase() ? '  (首选 ' + quality.toUpperCase() + ')' : '')) : '点击继续播放'
+    : selected ? ([source,platformName].filter(Boolean).join(' / ') + ' · ' + selected + (selected !== quality.toUpperCase() && ['128K','320K','FLAC'].includes(selected) ? '  (首选 ' + quality.toUpperCase() + ')' : '')) : '点击继续播放'
   return <span className="playback-status" title={label}>
     {stage === 'playing' && <AudioLines size={12} />}<span>{label}</span>
   </span>

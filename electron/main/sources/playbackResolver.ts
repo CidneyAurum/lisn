@@ -5,7 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import type { Song, SongOrigin, SourceProvider } from './spi'
 import { PLAYBACK_BUDGET_MS, routeKey, failureScope, type PlaybackOptions, type Route } from '../../../shared/playback'
 
-export interface Resolution extends Route { url: string; resourceId: string; hasAlternative?: boolean }
+export interface Resolution extends Route { url: string; localFile?:string; resourceId: string; hasAlternative?: boolean }
 export interface ResolveOptions extends Partial<PlaybackOptions> {
   pinnedProviderId?: string | null
   signal?: AbortSignal

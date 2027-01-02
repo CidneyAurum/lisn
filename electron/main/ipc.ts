@@ -38,7 +38,7 @@ function saveTemplates(p: string, templates: HttpSourceConfig[]): void {
 
 export function registerIpc(deps: IpcDeps): void {
   const { registry, lx, settings, downloads, mediaServer } = deps
-  const library = new LocalLibrary(path.join(app.getPath('userData'),'library-refs.json'),()=>settings.get().downloadDir)
+  const library = registry.collections?.local ?? new LocalLibrary(path.join(app.getPath('userData'),'library-refs.json'),()=>settings.get().downloadDir)
   const trusted = (event:Electron.IpcMainInvokeEvent) => {
     if(event.sender!==deps.getWin()?.webContents || event.senderFrame!==event.sender.mainFrame)throw Error('只允许播放器访问曲库')
   }
@@ -46,6 +46,13 @@ export function registerIpc(deps: IpcDeps): void {
   const rebuildAndBroadcast = () => {
     const templates = loadTemplates(deps.templatesPath)
     registry.rebuild(templates)
+    const pinned=settings.get().pinnedProviderId
+    if(pinned && (lx.entries.some(x=>'lx:'+x.id===pinned&&!x.enabled) ||
+       deps.mf?.entries.some(x=>'mf:'+x.id===pinned&&!x.enabled) ||
+       templates.some(x=>x.id===pinned&&x.enabled===false))) {
+      settings.patch({mode:'auto',pinnedProviderId:null})
+      registry.mode='auto'
+    }
     deps.broadcast('sources:changed', sourcesSnapshot())
   }
 
@@ -80,7 +87,7 @@ export function registerIpc(deps: IpcDeps): void {
     const controller = new AbortController()
     if (id) resolving.set(id, controller)
     try {
-      const { url, ...route } = await registry.resolveUrl(payload.song, payload.quality, {
+      const { url, localFile, ...route } = await registry.resolveUrl(payload.song, payload.quality, {
         ...payload.options, download:false, pinnedProviderId: payload.pinnedProviderId, signal: controller.signal,
         onAttempt: a => {
           const label = (v: string) => String(v).replace(/[^a-zA-Z0-9:_-]/g,'').slice(0,50)
@@ -90,6 +97,7 @@ export function registerIpc(deps: IpcDeps): void {
         }
       })
       controller.signal.throwIfAborted()
+      if(localFile)return {...route,streamUrl:mediaServer.localUrlFor(library.resolve(localFile))}
       return { ...route, streamUrl: mediaServer.streamUrlFor(url, {
         requestId: id, providerId: route.providerId, quality: route.quality, expectedMs: payload.song.durationMs,
         hasAlternative: route.hasAlternative
@@ -262,6 +270,7 @@ export function registerIpc(deps: IpcDeps): void {
   ipcMain.handle('settings:get', () => ({ ...settings.get(), retiredPin: settings.retiredPin }))
   ipcMain.handle('settings:patch', (_e, p: Partial<SettingsAll>) => {
     const next = settings.patch(p)
+    if (p.downloadDir) library.invalidate()
     if (p.mode) registry.mode = p.mode
     return next
   })

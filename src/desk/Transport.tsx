@@ -1,4 +1,7 @@
-import { useEffect,useRef,useState } from 'react'
+import {useEffect,useRef,useState} from 'react'
+import {Virtuoso,type VirtuosoHandle} from 'react-virtuoso'
+import {ArrowDown, ArrowUp, Expand, LocateFixed, Music2, Settings2} from 'lucide-react'
+import {currentIndex} from '../utils/lrc'
 import { AudioLines, Captions, Disc3, ListMusic, LoaderCircle, Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, Volume1, Volume2, VolumeX, X } from 'lucide-react'
 import { getAudio,useStore } from '../stores/store'
 import { Sleeve } from './Sleeve'
@@ -35,61 +38,103 @@ function Volume(){
     <input aria-label="音量" type="range" step={.01} min={0} max={1} value={volume} style={{'--fill':volume*100+'%'} as React.CSSProperties} onChange={e=>update(+e.target.value)}/></div>
 }
 
-export function Transport({show}:{show:Show}){
-  const {current,playing,loading,playMode,queue,queueOpen,view,fullPlayer,stage}=useStore()
-  const s=useStore.getState()
+
+function Controls(){
+  const {playing,loading,playMode,current,queue,playPrev,playNext,cyclePlayMode,togglePlay}=useStore()
   const Mode=playMode==='shuffle'?Shuffle:playMode==='one'?Repeat1:Repeat
-  const go=()=>s.setView('stage')
   const title=loading?'暂停加载':playing?'暂停':current?'播放':'打开音频'
-  return <>
-    {stage==='failed'&&view!=='stage'&&!fullPlayer&&<div className="transport-error"><PlaybackFeedback/></div>}
-    <footer className="transport">
-      <div className="now">
-        <button className="to-stage" title="正在播放" onClick={go}>
-          {current?<Sleeve song={current} small/>:<span className="empty-cover"><Disc3 size={23}/></span>}
-          <span><b>{current?.name||'未在播放'}</b><small>{current?.artist||'聆 LISN'}</small></span>
-        </button>
-        {current&&<LikeButton song={current}/>}
-      </div>
-      <div className="transport-center">
-        <div className="control-bar">
-          <button className="icon-btn mode" title={{loop:'列表循环',one:'单曲循环',shuffle:'随机播放'}[playMode]} onClick={s.cyclePlayMode}><Mode/></button>
-          <button className="icon-btn prev" disabled={!queue.length} title="上一首" onClick={s.playPrev}><SkipBack fill="currentColor"/></button>
-          <button className="play-master" title={title} aria-label={title} onClick={()=>current?void s.togglePlay():void chooseMusic('files')}>
-            {loading?<><LoaderCircle className="spin"/><Pause className="mini-pause" fill="currentColor"/></>:playing?<Pause fill="currentColor"/>:<Play fill="currentColor"/>}
-          </button>
-          <button className="icon-btn next" disabled={!queue.length} title="下一首" onClick={s.playNext}><SkipForward fill="currentColor"/></button>
-          <button className={'icon-btn queue-btn'+(queueOpen?' active':'')} title="播放队列" aria-pressed={queueOpen} onClick={()=>useStore.setState({queueOpen:!queueOpen})}>
-            <ListMusic/>{queue.length>0&&<sup>{queue.length}</sup>}</button>
-        </div>
-        <Timeline/>
-      </div>
-      <div className="transport-right"><Volume/>
-        <button className={'desktop-button'+(show.visible?' enabled':'')} title={show.visible?'关闭桌面歌词':'开启桌面歌词'}
-          aria-pressed={show.visible} onClick={()=>void show.toggle()}><Captions size={17}/>桌面歌词</button>
-      </div>
-    </footer>
-    {queueOpen&&<Queue/>}
-  </>
+  const s=useStore.getState()
+  return <div className="control-bar">
+    <button className="icon-btn mode" title={{loop:'列表循环',one:'单曲循环',shuffle:'随机播放'}[playMode]} onClick={cyclePlayMode}><Mode/></button>
+    <button className="icon-btn prev" disabled={!queue.length} title="上一首" onClick={playPrev}><SkipBack fill="currentColor"/></button>
+    <button className="play-master" title={title} aria-label={title} onClick={()=>current?void togglePlay():void chooseMusic('files')}>
+      {loading?<><LoaderCircle className="spin"/><Pause className="mini-pause" fill="currentColor"/></>:playing?<Pause fill="currentColor"/>:<Play fill="currentColor"/>}
+    </button>
+    <button className="icon-btn next" disabled={!queue.length} title="下一首" onClick={playNext}><SkipForward fill="currentColor"/></button>
+    <button className="icon-btn source-shortcut" title="音质与播放设置" onClick={()=>s.setView('settings')}><Settings2/></button>
+  </div>
 }
-function Queue(){
-  const {queue,current,playing}=useStore()
-  const panel=useRef<HTMLDivElement>(null)
-  useEffect(()=>{panel.current?.querySelector('.active')?.scrollIntoView({block:'nearest'})},[current?.key])
-  const close=()=>useStore.setState({queueOpen:false})
-  return <div className="queue-layer" onClick={close}><aside className="queue-panel" role="dialog" aria-label="播放队列" onClick={e=>e.stopPropagation()}>
-    <header><b>播放队列</b><small>{queue.length} 首</small><div className="spacer"/>
-      {queue.length>1&&current&&<button onClick={()=>useStore.setState({queue:[current],queueIdx:0})}>只留当前曲</button>}
-      <button className="icon-btn" title="收起队列" onClick={close}><X/></button></header>
-    <div className="queue-body" ref={panel}>
-      {!queue.length&&<div className="empty"><ListMusic/>暂无歌曲</div>}
-      {queue.map((song,i)=><div key={song.key+i} className={current?.key===song.key?'active':''}>
-        <button className="queue-item" onClick={()=>void useStore.getState().play(song,queue)}>
-          {current?.key===song.key&&playing?<AudioLines size={16}/>:<small>{i+1}</small>}
-          <div><b>{song.name}</b><small>{song.artist}</small></div>
-        </button>
-        {current?.key!==song.key&&<button className="icon-btn" title="移出队列" onClick={()=>useStore.getState().dropFromQueue(song.key)}><X/></button>}
-      </div>)}
+function DesktopToggle({show}:{show:Show}){
+  return <button className={'desktop-button'+(show.visible?' enabled':'')} aria-pressed={show.visible}
+    title={show.visible?'关闭桌面歌词':'开启桌面歌词'} onClick={()=>void show.toggle()}><Captions size={17}/>桌面歌词</button>
+}
+function Queue({full=false}:{full?:boolean}){
+  const {queue,queueIdx,playing,reorderQueue,dropFromQueue,play}=useStore()
+  const ref=useRef<VirtuosoHandle>(null)
+  const locate=()=>ref.current?.scrollToIndex({index:Math.max(0,queueIdx),align:'center',behavior:'auto'})
+  const visible=useStore(s=>s.fullPlayer)
+  useEffect(()=>{
+    if(!queue.length)return
+    // The list may have been measured at zero height underneath the immersive view.
+    // Re-locate after the observer has measured the visible scroller.
+    const frame=requestAnimationFrame(()=>locate())
+    const settle=window.setTimeout(locate,115)
+    return ()=>{cancelAnimationFrame(frame);clearTimeout(settle)}
+  },[queueIdx,queue.length,visible,full])
+  return <div className={'queue-content'+(full?' expanded':'')}>
+    {!!queue.length&&<div className="queue-actions"><span>{queueIdx+1} / {queue.length}</span>
+      <button title="定位当前曲" onClick={locate}><LocateFixed size={14}/>定位</button>
+      {queue.length>1&&<button onClick={()=>useStore.setState({queue:[queue[queueIdx]],queueIdx:0})}>只留当前曲</button>}</div>}
+    {queue.length>0?<Virtuoso key={String(visible)+'-'+queue.length} className="queue-body" ref={ref} data={queue} fixedItemHeight={51}
+      initialTopMostItemIndex={{index:Math.max(queueIdx,0),align:'center'}}
+      computeItemKey={(i,song)=>song.key+'-'+i} itemContent={(i,song)=><div className={'queue-entry'+(queueIdx===i?' selected':'')} data-track={i}>
+      <button className="queue-item" title={song.name+' · '+song.artist} onClick={()=>void play(song,queue)}>
+        {i===queueIdx&&playing?<AudioLines size={15}/>:<small>{i+1}</small>}
+        <span><b>{song.name}</b><small>{song.artist}</small></span></button>
+      <div className="queue-tools">
+        <button disabled={!i} title="上移" onClick={()=>reorderQueue(i,i-1)}><ArrowUp/></button>
+        <button disabled={i===queue.length-1} title="下移" onClick={()=>reorderQueue(i,i+1)}><ArrowDown/></button>
+        {i!==queueIdx&&<button title="移出队列" onClick={()=>dropFromQueue(song.key)}><X/></button>}
+      </div>
+    </div>}/>:<div className="queue-zero"><ListMusic size={26}/><p>队列里还没有歌曲</p>
+      <button onClick={()=>void chooseMusic('files')}>选择音乐</button></div>}
+  </div>
+}
+function Snippet({show}:{show:Show}){
+  const {position}=useClock()
+  const idx=currentIndex(show.lines,position+show.offset/1000)
+  const pane=useRef<HTMLDivElement>(null)
+  useEffect(()=>{
+    const active=pane.current?.querySelector<HTMLButtonElement>('.current')
+    if(pane.current&&active)pane.current.scrollTo({top:active.offsetTop-pane.current.clientHeight*.38,behavior:'smooth'})
+  },[idx,show.lines])
+  if(!show.lines.length)return <div className="queue-zero"><Music2/><p>{show.loading?'正在匹配歌词':'还没有同步歌词'}</p>
+    <button onClick={()=>useStore.getState().setFullPlayer(true)}>进入播放页载入 LRC</button></div>
+  return <div ref={pane} className="snippet">{show.lines.map((l,i)=><button key={i} className={i===idx?'current':''} onClick={()=>{
+    if(getAudio().src&&!show.preview)getAudio().currentTime=Math.max(0,(l.timeMs-show.offset)/1000)
+  }}>{l.text||'···'}{l.translation&&<small>{l.translation}</small>}</button>)}</div>
+}
+export function Deck({show}:{show:Show}){
+  const {current,queue,queueOpen,stage,setFullPlayer}=useStore()
+  const [lyrics,setLyrics]=useState(false)
+  return <aside className={'deck'+(queueOpen?' queue-expanded':'')} aria-label="播放台">
+    <div className="deck-top"><span><AudioLines size={17}/>{queueOpen?'播放队列':'正在播放'}</span>
+      <button className="icon-btn" title={queueOpen?'收起队列':'沉浸播放'} onClick={()=>queueOpen?useStore.setState({queueOpen:false}):setFullPlayer(true)}>
+        {queueOpen?<X/>:<Expand/>}
+      </button>
     </div>
-  </aside></div>
+    {!queueOpen?<><button className="to-stage" onClick={()=>setFullPlayer(true)} title="进入沉浸播放"><Sleeve song={current}/><span className="enlarge"><Expand size={20}/></span></button>
+      <div className="deck-info"><div><b title={current?.name}>{current?.name||'选择一首歌'}</b><small>{current?.artist||'播放后在这里查看队列与歌词'}</small></div>
+        {current&&<LikeButton song={current}/>}</div>
+      {current&&<div className="deck-source"><PlaybackFeedback/></div>}
+    </>:<div className="compact-track"><Sleeve song={current} small/><strong>{current?.name||'队列为空'}</strong></div>}
+    <Timeline/><Controls/>
+    <div className="deck-toggles"><Volume/><DesktopToggle show={show}/></div>
+    {queueOpen?<Queue full/>:<><div className="tabs deck-tabs">
+      <button onClick={()=>setLyrics(false)} aria-pressed={!lyrics}>队列 <small>{queue.length}</small></button>
+      <button onClick={()=>setLyrics(true)} aria-pressed={lyrics}>歌词</button><div className="spacer"/>
+      <button title="展开播放队列" className="queue-btn" onClick={()=>useStore.setState({queueOpen:true})}><ListMusic size={17}/></button>
+    </div>{lyrics?<Snippet show={show}/>:<Queue/>}</>}
+    {stage==='failed'&&queueOpen&&<div className="queue-alert"><PlaybackFeedback/></div>}
+  </aside>
+}
+export function FocusBar({show}:{show:Show}){
+  const {current,queueOpen}=useStore()
+  return <><footer className="focusbar">
+    <div className="focus-meta"><Sleeve song={current} small/><span className="truncate">{current?.name||'聆 LISN'}</span>{current&&<LikeButton song={current}/>}</div>
+    <div className="focus-controls"><Controls/><Timeline/></div>
+    <div className="focus-tools"><Volume/><DesktopToggle show={show}/><button title="播放队列" className="icon-btn queue-btn" onClick={()=>useStore.setState({queueOpen:!queueOpen})}><ListMusic/></button></div>
+  </footer>
+  {queueOpen&&<div className="queue-layer" onClick={()=>useStore.setState({queueOpen:false})}><aside className="focus-queue" onClick={e=>e.stopPropagation()}>
+    <div className="deck-top">队列<button className="icon-btn" title="关闭队列" onClick={()=>useStore.setState({queueOpen:false})}><X/></button></div><Queue full/></aside></div>}</>
 }

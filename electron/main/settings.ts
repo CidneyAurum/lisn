@@ -3,6 +3,8 @@ import { readState, writeState } from './stateFiles'
 export interface Settings {
   pinnedProviderId?: string | null
   reliablePlayback?: boolean
+  audius?:boolean
+  preferLibrary?:boolean
   downloadDir: string
   quality: '128k' | '320k' | 'flac'
   mode: 'auto' | 'manual'
@@ -11,7 +13,7 @@ export interface Settings {
   playMode: 'loop' | 'one' | 'shuffle'  // 播放模式:列表循环/单曲循环/随机
   lyricLanguage?: import('../../shared/lrc').LyricLanguage
   desktopLyrics?: boolean
-  limbus?: { color: string; stroke: string; fontSize: number; glow: boolean; position: 'top' | 'center' | 'bottom' }  // 桌面歌词配置
+  limbus?: { shake?: number; color: string; stroke: string; fontSize: number; glow: boolean; position: 'top' | 'center' | 'bottom' }  // 桌面歌词配置
   lyricSize?: number          // 全屏歌词字号 px(默认 16)
 }
 

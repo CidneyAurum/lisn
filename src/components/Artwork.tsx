@@ -58,7 +58,7 @@ function Picture({ song, className = '', eager, background, fallback, onReady, u
   }, [current, good, visible, attempt, options.length])
   useEffect(() => {
     if (!visible || !song || attempt !== options.length || extra) return
-    const local=song.key.startsWith('local:')
+    const local=song.key.startsWith('local:') || song.origins.some(o=>o.providerId==='library:navidrome')
     const canRefresh = local || song.origins?.some(o => o.extra?.picId || ['wy', 'tx'].includes(o.platform))
     if (!canRefresh || (!local && !eager && !urls.length)) return
     let alive = true

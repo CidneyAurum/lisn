@@ -36,7 +36,7 @@ export interface SourceHealth {
 export interface ProviderSnapshot {
   id: string
   name: string
-  kind: 'gd' | 'lx-script' | 'musicfree-plugin' | 'http-api' | 'custom' | 'account'
+  kind: 'gd' | 'lx-script' | 'musicfree-plugin' | 'http-api' | 'custom' | 'account' | 'catalog'
   caps: { platforms: string[]; qualities: string[]; supportsSearch: boolean; metadataOnly?: boolean }
   health: SourceHealth
 }
@@ -93,6 +93,8 @@ export interface Settings {
   retiredPin?: string
   pinnedProviderId?: string | null
   reliablePlayback?: boolean
+  audius?:boolean
+  preferLibrary?:boolean
   downloadDir: string
   quality: '128k' | '320k' | 'flac'
   mode: 'auto' | 'manual'
@@ -101,7 +103,7 @@ export interface Settings {
   playMode: 'loop' | 'one' | 'shuffle'
   lyricLanguage?: import('../shared/lrc').LyricLanguage
   desktopLyrics?: boolean
-  limbus?: { color: string; stroke: string; fontSize: number; glow: boolean; position: 'top' | 'center' | 'bottom' }
+  limbus?: { shake?: number; color: string; stroke: string; fontSize: number; glow: boolean; position: 'top' | 'center' | 'bottom' }
 }
 
 export type LibrarySnapshot = {dir:string; files:LibraryFile[]; folders?:string[]; singles?:string[]; unavailable?:number; limited?:boolean}
@@ -110,6 +112,8 @@ export interface LibraryFile {
   name: string
   artist: string
   format?: string
+  album?: string
+  durationMs?: number
   isFlac: boolean
   size: number
   mtime: number
@@ -144,6 +148,7 @@ export interface UserPlaylist {
 }
 
 export interface GlassApi {
+  collections: import('../shared/collections').CollectionAPI
   netease: import('../shared/netease').NetEaseApi
   openOfficial(target: import('../shared/official').OfficialTarget): Promise<void>
   onOfficialAudio(cb: () => void): () => void

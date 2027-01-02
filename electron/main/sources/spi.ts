@@ -4,7 +4,7 @@
  * 都实现此接口接入聚合层 —— 预留接口，未来音源即插即用。
  */
 
-export type Platform = 'wy' | 'kw' | 'tx' | 'kg' | 'mg'
+export type Platform = 'nav' | 'audius' | 'disk' | 'wy' | 'kw' | 'tx' | 'kg' | 'mg'
 
 /** 平台侧歌曲定位信息：一个 Song 可携带多个平台 origin（聚合搜索合并） */
 export interface SongOrigin {
@@ -54,12 +54,12 @@ export interface SourceCaps {
 
 /**
  * 音源 Provider 接口 —— 所有 kind 的最终形态。
- * kind: 'gd' | 'lx-script' | 'musicfree-plugin' | 'http-api' | 'custom' | 'account'
+ * kind: 'gd' | 'lx-script' | 'musicfree-plugin' | 'http-api' | 'custom' | 'account' | 'catalog'
  */
 export interface SourceProvider {
   id: string
   name: string
-  kind: 'gd' | 'lx-script' | 'musicfree-plugin' | 'http-api' | 'custom' | 'account'
+  kind: 'gd' | 'lx-script' | 'musicfree-plugin' | 'http-api' | 'custom' | 'account' | 'catalog'
   caps: SourceCaps
   health: SourceHealth
 

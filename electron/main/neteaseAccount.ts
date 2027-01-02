@@ -8,7 +8,7 @@ import { exactVersion } from './sources/catalog'
 type Cookie = Record<string,string>
 export type Grant = { uid:string; nickname:string; cookie:Cookie; method:'qr'|'website' }
 export type MusicOperation = 'cloudsearch'|'login_qr_key'|'login_qr_create'|'login_qr_check'|'login_status'|
-  'login_refresh'|'logout'|'user_playlist'|'playlist_track_all'|'song_url_v1'|'song_download_url_v1'|'lyric'
+  'login_refresh'|'logout'|'user_playlist'|'playlist_track_all'|'song_detail'|'playlist_detail'|'likelist'|'user_cloud'|'song_url_v1'|'song_download_url_v1'|'lyric'
 export type AccountTransport = (name:MusicOperation, data:Record<string,unknown>, options:{
   signal?:AbortSignal; website:boolean; webFetch?:(url:string,init:RequestInit)=>Promise<Response>
 })=>Promise<{status:number;body:any;cookie?:string[]}>
@@ -76,6 +76,10 @@ type Pending = { id:string;key:string;expiresAt:number;cookie:Cookie;busy:boolea
 export class NeteaseAccount {
   private grant?:Grant
   private persistent=false
+  private verifiedAt=0
+  private avatar?:string
+  private verifyPending?:Promise<NetEaseState>
+  private readonly orderCache=new Map<string,{at:number;ids:string[]}>()
   private pending?:Pending
   private generation=0
   private lifetime=new AbortController()
@@ -89,7 +93,44 @@ export class NeteaseAccount {
     }
   }
   state():NetEaseState {
-    return this.grant ? {connected:true,nickname:this.grant.nickname,method:this.grant.method,persistent:this.persistent} : {connected:false}
+    return this.grant ? {connected:true,nickname:this.grant.nickname,method:this.grant.method,persistent:this.persistent,verified:this.verifiedAt>0,avatar:this.avatar} : {connected:false}
+  }
+  /** A saved login is a candidate session, not evidence of a live account. */
+  async verify(force=true):Promise<NetEaseState>{
+    if(!this.grant)return this.state()
+    if(!force && Date.now()-this.verifiedAt<5*60_000)return this.state()
+    if(this.verifyPending)return this.verifyPending
+    const saved=this.grant
+    const token=this.generation
+    const run=(async()=>{
+      let res:Awaited<ReturnType<AccountTransport>>
+      try{ res=await this.request('login_status',{},saved) }
+      catch(e) {
+        if(this.grant===saved) this.verifiedAt=0
+        throw e
+      }
+      if(token!==this.generation || saved!==this.grant)throw new AccountError('cancelled')
+      const body=res.body?.data??res.body
+      const uid=decimal(body?.account?.id??body?.profile?.userId)
+      if(!uid || uid!==saved.uid) {
+        this.invalidate()
+        throw new AccountError(uid?'changed':'expiredLogin')
+      }
+      saved.nickname=text(body.profile?.nickname,64)||saved.nickname
+      this.avatar=mediaHost(body.profile?.avatarUrl)
+      if(saved.method==='qr') saved.cookie=updateCookie(saved.cookie,res.cookie)
+      this.verifiedAt=Date.now()
+      this.persistent=this.store.save(saved)
+      return this.state()
+    })()
+    this.verifyPending=run
+    try{return await run}finally{if(this.verifyPending===run)this.verifyPending=undefined}
+  }
+  private async active(){
+    const grant=this.require()
+    await this.verify(false)
+    if(this.grant!==grant)throw new AccountError('cancelled')
+    return grant
   }
   private require() {
     if (!this.grant)throw new AccountError('login')
@@ -126,6 +167,10 @@ export class NeteaseAccount {
   private invalidate(){
     this.generation++
     this.pending=undefined
+    this.orderCache.clear()
+    this.verifyPending=undefined
+    this.avatar=undefined
+    this.verifiedAt=0
     this.lifetime.abort()
     this.lifetime=new AbortController()
     this.grant=undefined
@@ -139,11 +184,13 @@ export class NeteaseAccount {
     const data=r.body?.data ?? r.body
     const uid=decimal(data?.account?.id ?? data?.profile?.userId)
     if(!uid)throw new AccountError('login')
-    if(expected && expected!==this.pending)throw new AccountError('cancelled')
+    if(expected && (expected!==this.pending || expected.expiresAt<=Date.now()))throw new AccountError('cancelled')
     if(this.grant)throw new AccountError('cancelled')
     const grant={uid,nickname:text(data.profile?.nickname,64)||'网易云用户',method,
       cookie:method==='qr'?updateCookie(cookie,r.cookie):{}}
     this.grant=grant
+    this.verifiedAt=Date.now()
+    this.avatar=mediaHost(data.profile?.avatarUrl)
     this.pending=undefined
     this.generation++
     this.persistent=this.store.save(grant)
@@ -151,7 +198,7 @@ export class NeteaseAccount {
     return this.state()
   }
   async useWebsite(){
-    if(this.grant)return this.state()
+    if(this.grant)return this.verify(true)
     this.generation++
     this.pending=undefined
     return this.connect('website',{})
@@ -198,17 +245,56 @@ export class NeteaseAccount {
     if (grant?.method==='qr') await this.request('logout',{},grant,AbortSignal.timeout(3000)).catch(()=>{})
   }
   async playlists(page:number){
-    const user=this.require(),size=30
+    const user=await this.active(),size=30
     const r=await this.request('user_playlist',{uid:user.uid,limit:size,offset:(pageOf(page)-1)*size},user)
     if(!Array.isArray(r.body?.playlist))throw new AccountError('offline')
     return {lists:r.body.playlist.filter((x:any)=>decimal(x?.id)).map((x:any)=>({
-      id:decimal(x.id),name:text(x.name)||'未命名歌单',size:Math.max(0,Number(x.trackCount)||0),cover:mediaHost(x.coverImgUrl)
+      id:decimal(x.id),name:text(x.name)||'未命名歌单',size:Math.max(0,Number(x.trackCount)||0),cover:mediaHost(x.coverImgUrl),
+      subscribed:x.subscribed===true,creator:text(x.creator?.nickname,64)
     })),more:r.body.more===true}
+  }
+  /** Preserve playlist order, including missing rows, without fetching a large playlist for every page. */
+  async collection(id:string,page:number,refresh=false){
+    const grant=await this.active(), size=50, offset=(pageOf(page)-1)*size
+    if(id==='cloud'){
+      const r=await this.request('user_cloud',{offset,limit:size},grant)
+      if(!Array.isArray(r.body?.data))throw new AccountError('offline')
+      const rows=r.body.data as any[]
+      const songs=rows.map(row=>accountSong({...row?.simpleSong,id:row?.simpleSong?.id??row?.songId,
+        name:row?.simpleSong?.name??row?.songName,ar:row?.simpleSong?.ar??[{name:row?.artist}],
+        al:row?.simpleSong?.al??{name:row?.album}})).filter((s):s is Song=>!!s)
+      const total=Number(r.body.count)
+      return {songs,more:r.body.hasMore===true || (Number.isFinite(total)?offset+rows.length<total:rows.length===size),
+        total:Number.isFinite(total)?total:undefined,unavailable:rows.length-songs.length}
+    }
+    if(id!=='liked'&&!decimal(id))throw new AccountError('mismatch')
+    let order=this.orderCache.get(id)
+    if(!order || refresh || (offset===0 && Date.now()-order.at>120000)){
+      const likes=id==='liked'
+      const r=await this.request(likes?'likelist':'playlist_detail',likes?{uid:grant.uid}:{id},grant)
+      const data=likes?r.body?.ids:r.body?.playlist?.trackIds
+      if(!Array.isArray(data))throw new AccountError('offline')
+      const ids=data.map((row:any)=>decimal(likes?row:row?.id)).filter(Boolean)
+      order={ids,at:Date.now()}
+      if(this.orderCache.size>=20)this.orderCache.delete(this.orderCache.keys().next().value!)
+      this.orderCache.set(id,order)
+    }
+    const ids=order.ids.slice(offset,offset+size)
+    if(!ids.length)return {songs:[],total:order.ids.length,more:false,unavailable:0}
+    const r=await this.request('song_detail',{ids:ids.join(',')},grant)
+    if(!Array.isArray(r.body?.songs))throw new AccountError('offline')
+    const lookup=new Map<string,Song>()
+    for(const row of r.body.songs){
+      const song=accountSong(row)
+      if(song)lookup.set(String(row.id),song)
+    }
+    const songs=ids.map(k=>lookup.get(k)).filter((s):s is Song=>!!s)
+    return {songs,total:order.ids.length,more:offset+ids.length<order.ids.length,unavailable:ids.length-songs.length}
   }
   async songs(id:string,page:number){
     if(!decimal(id))throw new AccountError('mismatch')
     const size=50
-    const r=await this.request('playlist_track_all',{id,limit:size,offset:(pageOf(page)-1)*size},this.require())
+    const r=await this.request('playlist_track_all',{id,limit:size,offset:(pageOf(page)-1)*size},await this.active())
     return this.page(r.body?.songs,size)
   }
   private page(rows:unknown,size:number){
@@ -218,9 +304,10 @@ export class NeteaseAccount {
   async search(keyword:string,page:number,signal?:AbortSignal){
     const keywords=text(keyword,150), size=30
     if(!keywords)return {songs:[],more:false}
-    const r=await this.request('cloudsearch',{keywords,limit:size,type:1,offset:(pageOf(page)-1)*size},this.require(),signal)
+    const r=await this.request('cloudsearch',{keywords,limit:size,type:1,offset:(pageOf(page)-1)*size},await this.active(),signal)
     const data=r.body?.result
-    return this.page(data?.songCount===0?[]:data?.songs,size)
+    const out=this.page(data?.songCount===0?[]:data?.songs,size)
+    return Number.isFinite(data?.songCount)?{...out,more:out.songs.length>0&&pageOf(page)*size<data.songCount,total:data.songCount}:out
   }
   async identify(song:Song,signal?:AbortSignal) {
     const native=song.origins.find(o=>o.platform==='wy'&&decimal(platformId(o)))
@@ -233,18 +320,19 @@ export class NeteaseAccount {
     const id=origin.platform==='wy' ? decimal(platformId(origin)):''
     if (!id)throw new AccountError('mismatch')
     const level=quality==='flac'?'lossless':quality==='320k'?'exhigh':'standard'
-    const grant=this.require()
+    const grant=await this.active()
     const r=await this.request(op==='play'?'song_url_v1':'song_download_url_v1',{id,level},grant,signal)
     try {return grantedAudio(r.body,id,op)}
     catch(e) {
       if(e instanceof AccountError && e.reason==='login' && this.grant===grant)this.invalidate()
+      if(e instanceof AccountError && op==='download' && e.reason==='forbidden')throw new AccountError('noDownload')
       throw e
     }
   }
   async lyric(origin:SongOrigin,signal?:AbortSignal){
     const id=origin.platform==='wy'?decimal(platformId(origin)):''
     if(!id)return
-    const r=await this.request('lyric',{id},this.grant,signal)
+    const r=await this.request('lyric',{id},this.grant?await this.active():undefined,signal)
     return lyricText(r.body)
   }
   readonly provider:SourceProvider={

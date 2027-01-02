@@ -4,9 +4,10 @@ import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 import pkg from './package.json'
 
+const licenses=createRequire(resolve(process.cwd(),'package.json'))('./tools/notices.cjs')
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin(), {
+    plugins: [licenses(),externalizeDepsPlugin({exclude:['music-metadata']}), {
       name: 'lisn-netease',
       generateBundle() {
         const localRequire = createRequire(resolve(process.cwd(), 'package.json'))
@@ -30,7 +31,7 @@ export default defineConfig({
   renderer: {
     root: resolve(__dirname, 'src'),
     publicDir: resolve(__dirname, 'public'),
-    plugins: [react()],
+    plugins: [licenses(),react()],
     define: { __APP_VERSION__: JSON.stringify(pkg.version) },
     build: {
       outDir: 'out/renderer',

@@ -55,6 +55,8 @@ export function installNetease(main:()=>BrowserWindow|null,changed:(state:NetEas
     })
   }
   handle('state',()=>service.state())
+  handle('verify',()=>service.verify())
+  handle('collection',(id,page,refresh)=>service.collection(id,page,!!refresh))
   handle('website',()=>service.useWebsite())
   handle('begin',()=>service.begin())
   handle('cancel',id=>service.cancel(id))

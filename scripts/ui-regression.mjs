@@ -313,7 +313,7 @@ try {
     console.log(`PASS ${name}${detail ? ' ' + JSON.stringify(detail) : ''}`)
   }
 
-  await waitFor(() => window.__store && document.querySelector('.intro-stage') && window.__store.getState().playlists.length === 1, 'production app mount')
+  await waitFor(() => window.__store && document.querySelector('.hero') && window.__store.getState().playlists.length === 1, 'production app mount')
   const capture = async name => {
     const folder = process.env.LISN_SHOTS_DIR
     if (!folder) return
@@ -339,6 +339,8 @@ try {
   })
 
   await check('歌单独立于搜索页，切换时保留搜索结果',async()=>{
+    await click('[data-view=shelf]')
+    await waitFor(()=>document.querySelector('.playlist-nav button'),'library albums')
     await click('.playlist-nav button')
     await waitFor(()=>document.querySelectorAll('.song-row').length===1,'custom collection')
     await click('.song-identity')
@@ -347,8 +349,9 @@ try {
     assert.equal(await evaluate(()=>window.__store.getState().queue.length),1)
   })
   await check('音乐库与播放台使用相同的当前曲目',async()=>{
+    await click('[data-view=shelf]')
     await click('[data-view=library]')
-    await click('[data-view=stage]')
+    await click('.to-stage')
     await waitFor(()=>document.querySelector('.stage-caption h1')?.innerText.includes('custom-a'),'stage')
     await click('.motion-btn')
   })
@@ -386,7 +389,7 @@ try {
       },view)
       await waitFor(()=>window.__store.getState().loading,'loading')
       const n=await evaluate(()=>window.__mock.playCount)
-      await click('.play-master')
+      await click(view==='stage'?'.focusbar .play-master':'.deck .play-master')
       await waitFor(()=>!window.__store.getState().loading,'pause')
       await evaluate(key=>window.__mock.releaseResolve(key),view)
       await sleep(100)
@@ -400,7 +403,7 @@ try {
       await s.play(window.__mock.makeSong('steady'))
     })
     await waitFor(()=>document.querySelector('.lrc-line.on'),'active line')
-    await click('[title="新建歌单"]')
+    await evaluate(()=>window.__store.setState({playlistAction:{kind:'create'}}))
     await waitFor(()=>document.querySelector('dialog[open]'),'editor open')
     assert(await evaluate(async()=>{
       const line=document.querySelector('.lrc-line.on'),dialog=document.querySelector('dialog[open]')
@@ -412,6 +415,8 @@ try {
   })
   await check('收藏列表与播放台同步，重复收藏可取消',async()=>{
     await click('.stage-caption .like-button')
+    await click('.collapse')
+    await click('[data-view=shelf]')
     await click('[data-view=favorites]')
     await waitFor(()=>document.querySelector('.song-row'),'favorite')
     await click('.song-actions .like-button')
@@ -446,7 +451,7 @@ try {
     await waitFor(()=>document.querySelector('.playback-error .mini-btn'),'retry')
     await capture('06-retry')
     await evaluate(()=>{window.__mock.blocked=false})
-    await click('.playback-error .mini-btn')
+    await click('.focus-frame .playback-error .mini-btn')
     await waitFor(()=>window.__store.getState().playing && !document.querySelector('.playback-error'),'recovered')
     assert.equal(await evaluate(()=>window.__store.getState().current.key),'retry')
   })
@@ -454,13 +459,28 @@ try {
     await cdp.send('Emulation.setDeviceMetricsOverride',{width:980,height:660,deviceScaleFactor:1,mobile:false},sessionId)
     await sleep(420)
     await capture('05-compact')
-    for(const selector of ['.transport-right','.transport-center','.nav-item:last-child','.lyrics-zone']){
+    for(const selector of ['.focus-tools','.focus-controls','.titlebar .collapse','.lyrics-zone']){
       const box=await evaluate(s=>{const r=document.querySelector(s).getBoundingClientRect();return [r.left,r.top,r.right,r.bottom]},selector)
       assert.ok(box[0]>=0 && box[1]>=0 && box[2]<=981 && box[3]<=661,selector+' '+box.join(','))
     }
-    await click('.queue-btn')
-    await waitFor(()=>document.querySelector('.queue-item'),'queue')
-    assert(await evaluate(()=>document.querySelector('.queue-panel').getBoundingClientRect().top>=0))
+    await click('.focusbar .queue-btn')
+    await waitFor(()=>document.querySelector('.focus-queue .queue-item'),'queue')
+    assert(await evaluate(()=>document.querySelector('.focus-queue').getBoundingClientRect().top>=0))
+  })
+  await check('五千首队列定位当前曲，仅绘制可见范围',async()=>{
+    await evaluate(()=>{
+      const items=Array.from({length:5000},(_,i)=>window.__mock.makeSong('large-'+i))
+      window.__store.setState({queue:items,queueIdx:2345,current:items[2345],view:'home',fullPlayer:false,queueOpen:true})
+    })
+    await sleep(700)
+    console.log('VIRTUAL '+JSON.stringify(await evaluate(()=>[...document.querySelectorAll('.queue-body')].map(w=>[w.clientHeight,w.scrollHeight,w.scrollTop,w.querySelector('[data-track]')?.dataset.track,w.querySelectorAll('[data-track]').length]))))
+    await waitFor(()=>document.querySelector('.queue-body [data-track="2345"]'),'virtual focus')
+    const rows=await evaluate(()=>document.querySelectorAll('.queue-entry').length)
+    assert(rows>1&&rows<100)
+    await click('[data-track="2345"] button[title="下移"]')
+    await waitFor(()=>window.__store.getState().queueIdx===2346,'new order')
+    assert.equal(await evaluate(()=>window.__store.getState().queue[2346].key),'large-2345')
+    return {rows}
   })
   assert.deepEqual(await evaluate(() => window.__mock.unhandled), [], 'All IPC stayed inside explicit offline fixtures')
   console.log(JSON.stringify({ passed: results.length, renderer: 'production out/renderer', realAudioDecoding: false, network: 'renderer requests intercepted; only local server allowed', blockedRequests, results }, null, 2))

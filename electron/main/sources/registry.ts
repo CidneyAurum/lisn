@@ -1,3 +1,6 @@
+import { AUDIUS,DISK,NAV,CatalogError,nativeCollection } from '../../../shared/collections'
+import type { Libraries } from '../collections'
+import { routeKey } from '../../../shared/playback'
 import { NETEASE_ID } from '../../../shared/netease'
 import { AccountError, type NeteaseAccount } from '../neteaseAccount'
 import { platformId } from '../../../shared/trackIdentity'
@@ -107,10 +110,15 @@ export class SourceRegistry {
   private readonly invalidMedia = new Map<string,number>()
   private readonly versionMatches = new RequestCache<SongOrigin | undefined>(180000, 30000, 140)
 
-  constructor(public lx: LxSourceManager, public mf?: MusicFreeManager, private account?:NeteaseAccount) {}
+  constructor(public lx: LxSourceManager, public mf?: MusicFreeManager, private account?:NeteaseAccount,readonly collections?:Libraries) {}
 
   rebuild(httpTemplates: HttpSourceConfig[] = []): void {
     const list: SourceProvider[] = []
+    if(this.collections){
+      list.push(this.collections.disk)
+      if(this.collections.nav.state().connected)list.push(this.collections.nav.provider)
+      if(this.collections.publicEnabled())list.push(this.collections.publicAudio.provider)
+    }
     if (this.account?.state().connected) list.push(this.account.provider)
     for (const entry of this.lx.entries) {
       if (!entry.enabled) continue
@@ -152,7 +160,8 @@ export class SourceRegistry {
    * 每次只合并本页，由调用方累计分页，推荐搜索不会污染搜索页。
    */
   async search(keyword: string, page = 1): Promise<SearchPage> {
-    const searchers = this.providers.filter(p => p.search && p.health.status !== 'disabled')
+    // 私人曲库的读写必须在专属入口进行，公开聚合不把查询发送到个人服务器。
+    const searchers = this.providers.filter(p => p.id!==NAV && p.id!==NETEASE_ID && p.search && p.health.status !== 'disabled')
     const jobs = searchers.map(p => withTimeout(p.search!(keyword, page), 8000).catch(() => [] as Song[]))
     if (this.providers.some(p => p.id === 'lx:pack-xinglan'))
       jobs.push(searchKuwo(keyword,page).catch(()=>[]))
@@ -190,6 +199,68 @@ export class SourceRegistry {
     const chain = QUALITY_CHAIN[quality] ?? ['320k', '128k']
     const deadline = resolveDeadline(opts)
     const cloudSong=song.origins.some(o=>o.providerId===NETEASE_ID)
+    const native=nativeCollection(song)
+    const privateServer=native?.providerId===NAV
+    const publicAudio=song.origins.find(o=>o.providerId===AUDIUS && o.platform==='audius')
+    const onlyPublic=!!publicAudio&&song.origins.every(o=>o.providerId===AUDIUS)
+    const libs=this.collections
+    const pin=opts.pinnedProviderId
+    const reliable=opts.preferReliable!==false
+    const eligible=(id:string)=>!opts.excludeProviders?.includes(id) && (!pin||id===pin)
+    const candidate=(r:Resolution)=>!opts.exclude?.includes(routeKey(r)) && !opts.resources?.includes(r.resourceId)
+    const left=(ms:number)=>AbortSignal.any([AbortSignal.timeout(Math.max(1,Math.min(ms,deadline-Date.now()))),...opts.signal?[opts.signal]:[]])
+    if(opts.download && (privateServer||onlyPublic||pin===NAV||pin===AUDIUS||pin===DISK))throw new CatalogError('streamOnly')
+    // The disk index contains only explicit native-dialog selections and the download folder.
+    if(libs && !opts.download && !opts.standby && eligible(DISK) && (pin===DISK || reliable&&libs.preferLocal()) &&
+        song.name && song.artist && (song.durationMs || song.album)){
+      const found=await interruptible(left(450),()=>libs.local.match(song)).catch(()=>undefined)
+      opts.signal?.throwIfAborted()
+      if(found){
+        const r:Resolution={url:'',localFile:found.filePath,providerId:DISK,platform:'disk',quality:found.format||'original',
+          resourceId:resourceId('file:'+found.filePath),crossPlatform:true,note:'已匹配本机同版录音',hasAlternative:!pin}
+        if(candidate(r))return r
+      }
+    }
+    if(pin===DISK)throw new CatalogError('ambiguous')
+    if(privateServer && pin && pin!==NAV)throw new ResolveError('请先切回自动选择，再播放私人曲库','manual-blocked')
+    if(privateServer && !eligible(NAV))throw new CatalogError('unavailable')
+    const remote=libs?.nav.state()
+    const matchNav=remote?.connected && remote.match && !cloudSong && !onlyPublic &&
+      song.origins.some(o=>['kw','wy','tx','kg'].includes(o.platform)) && song.name && song.artist &&
+      song.artist!=='未知歌手' && !!(song.durationMs || song.album)
+    if(libs && !opts.download && eligible(NAV) && (privateServer || pin===NAV || reliable&&matchNav)){
+      if(!remote?.connected)throw new CatalogError('disconnected')
+      if(cloudSong && !privateServer)throw new CatalogError('notAllowed')
+      try {
+        const deadlineSignal=left(privateServer||pin===NAV?5800:2300)
+        const origin=privateServer?native:exactVersion(song,(await libs.nav.search(song.name+' '+song.artist,1,deadlineSignal)).songs,'nav')
+        if(origin){
+          const media=await libs.nav.stream(origin,deadlineSignal)
+          const r:Resolution={...media,providerId:NAV,platform:'nav',resourceId:resourceId('nav:'+origin.songId+':'+origin.extra?.server),
+            crossPlatform:!privateServer,note:privateServer?'私人曲库':'私人曲库同版录音',hasAlternative:!privateServer&&!pin}
+          if(candidate(r))return r
+        }
+        if(privateServer||pin===NAV)throw new CatalogError('ambiguous')
+      }catch(e){
+        opts.signal?.throwIfAborted()
+        if(privateServer||pin===NAV)throw e
+      }
+    }
+    if(privateServer||pin===NAV)throw new CatalogError('disconnected')
+    if(pin===AUDIUS && !publicAudio)throw new CatalogError('ambiguous')
+    if(libs && publicAudio && !cloudSong && !opts.download && eligible(AUDIUS)){
+      try{
+        const url=await libs.publicAudio.stream(publicAudio,left(onlyPublic?5500:2600))
+        const r={url,providerId:AUDIUS,platform:'audius',quality:'mp3',resourceId:resourceId(url),hasAlternative:!onlyPublic&&!pin}
+        if(candidate(r))return r
+        if(onlyPublic || pin===AUDIUS)throw new CatalogError('audiusOffline')
+      }catch(e){
+        opts.signal?.throwIfAborted()
+        if(onlyPublic||pin===AUDIUS)throw e
+      }
+    }
+    if(onlyPublic && pin && pin!==AUDIUS)throw new ResolveError('请先切回自动选择，再播放 Audius','manual-blocked')
+    if(onlyPublic)throw new CatalogError('audiusOffline')
     if(cloudSong && opts.pinnedProviderId && opts.pinnedProviderId!==NETEASE_ID)
       throw new ResolveError('请先切回自动选择，用网易云账号操作云端曲目','manual-blocked')
     if ((cloudSong || opts.pinnedProviderId===NETEASE_ID) && !this.account?.state().connected)
@@ -198,18 +269,20 @@ export class SourceRegistry {
     if (this.account && linked && (!opts.pinnedProviderId || opts.pinnedProviderId===NETEASE_ID)) {
       const origin = song.origins.find(o=>o.platform==='wy')
       const target=origin ?? ((opts.pinnedProviderId===NETEASE_ID || opts.download) ?
-        await this.account.identify(song,opts.signal) : undefined)
+        await this.account.identify(song,left(4200)) : !cloudSong && reliable && !opts.standby && !publicAudio ?
+          await this.account.identify(song,left(2400)).catch(()=>undefined) : undefined)
+      opts.signal?.throwIfAborted()
       if(target){
         const account = this.account
         if(opts.excludeProviders?.includes(NETEASE_ID) || opts.standby) throw new AccountError('invalid')
-        const media=await account.media(target,quality,opts.download?'download':'play',opts.signal)
+        const media=await account.media(target,quality,opts.download?'download':'play',left(8000))
         const id=resourceId(media.url)
         if(opts.resources?.includes(id)) throw new AccountError('invalid')
         return {providerId:NETEASE_ID,platform:'wy',quality:media.quality,resourceId:id,url:media.url}
       }
       if(cloudSong || opts.pinnedProviderId===NETEASE_ID) throw new AccountError('mismatch')
     }
-    const available=this.providers.filter(p=>p.id!==NETEASE_ID)
+    const available=this.providers.filter(p=>p.id!==NETEASE_ID && p.kind!=='catalog')
     const groups=plan(available, song, chain, opts)
     const star=available.find(p=>p.id===XINGLAN && p.health.status!=='disabled')
     // 旧歌单可能只有一个平台。只查询用户已启用的检索插件和星澜随附的酷我目录。
@@ -269,7 +342,12 @@ export class SourceRegistry {
 
   async getPic(song: Song): Promise<string | undefined> {
     if (song.origins.length && song.origins.every(o => o.platform === 'mg')) return undefined
+    const own=nativeCollection(song)
+    if(own?.providerId===NAV && this.collections){
+      return this.picCache.get(this.metadataKey(song),()=>this.collections!.nav.picture(own).catch(()=>undefined))
+    }
     if (song.picUrl) return song.picUrl
+    if(own?.providerId===AUDIUS)return
     if (song.origins.some(o=>o.providerId===NETEASE_ID)) return
     return this.picCache.get(this.metadataKey(song), () => this.loadPic(song))
   }
@@ -298,6 +376,9 @@ export class SourceRegistry {
 
   private async loadLyric(song: Song): Promise<string | undefined> {
     if (song.key.startsWith('local:')) return
+    const own=nativeCollection(song)
+    if(own?.providerId===NAV)return this.collections?.nav.lyric(own).catch(()=>undefined)
+    if(own?.providerId===AUDIUS && song.origins.every(o=>o.providerId===AUDIUS))return
     const origins = song.origins.filter(o => o.platform !== 'mg')
     const fromAccount = origins.some(o=>o.providerId===NETEASE_ID)
     const sources = this.providers.filter(p => p.getLyric && p.health.status !== 'disabled' &&

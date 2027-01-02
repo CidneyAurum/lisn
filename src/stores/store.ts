@@ -1,10 +1,12 @@
+import {catalogIssues,type CatalogScope} from '../../shared/collections'
+import {neteaseMessages} from '../../shared/netease'
 import { create } from 'zustand'
 import { restoreQueue, saveQueue } from '../utils/queueStorage'
 import type { Song, DownloadItem, SourcesSnapshot, Settings, LibraryFile, UserPlaylist } from '../types'
 import { PlaybackController, type PlayerState } from '../player/playbackController'
 import { applySongCovers, mergeSearchPage, queueIndex } from '../utils/playerState'
 
-export type View = 'stage' | 'lyrics' | 'netease' | 'discover' | 'search' | 'playlist' | 'downloads' | 'library' | 'sources' | 'settings' | 'recent' | 'favorites'
+export type View = 'home' | 'server' | 'shelf' | 'stage' | 'lyrics' | 'netease' | 'discover' | 'search' | 'playlist' | 'downloads' | 'library' | 'sources' | 'settings' | 'recent' | 'favorites'
 
 export type PlaylistAction =
   | { kind: 'create' | 'import' }
@@ -13,6 +15,11 @@ export type PlaylistAction =
 
 interface AppState extends PlayerState {
   view: View
+  scope:CatalogScope
+  navTrail:Location[]
+  navIndex:number
+  go:(delta:number)=>void
+  openList:(id:string)=>void
   // 搜索
   keyword: string
   results: Song[]
@@ -43,6 +50,7 @@ interface AppState extends PlayerState {
   queue: Song[]
   queueIdx: number
   queueOpen: boolean
+  reorderQueue:(from:number,to:number)=>void
   nextInQueue:(song:Song)=>void
   dropFromQueue:(key:string)=>void
   // toast
@@ -50,7 +58,7 @@ interface AppState extends PlayerState {
 
   setView: (v: View) => void
   setKeyword: (k: string) => void
-  doSearch: (kw?: string) => Promise<void>
+  doSearch: (kw?: string,scope?:CatalogScope) => Promise<void>
   loadMore: () => Promise<void>
   ensurePics: (songs: Song[]) => void
   play: (song: Song, list?: Song[]) => Promise<void>
@@ -64,7 +72,7 @@ interface AppState extends PlayerState {
   cyclePlayMode: () => void
   sleepTimerAt: number | null
   setSleepTimer: (minutes: number) => void
-  releaseNetEase: () => void
+  releaseNetEase: (provider?:string) => void
   retryPlayback: () => void
   pause: () => void
   playLocalFile: (filePath: string, name: string, artist: string) => Promise<void>
@@ -137,10 +145,44 @@ function pumpPics(): void {
   }
 }
 
+type Location={view:View;id?:string}
+function navigate(st:AppState,item:Location){
+  const stack=st.navTrail.slice(0,st.navIndex+1)
+  const last=stack.at(-1)
+  if(!last || last.view!==item.view || last.id!==item.id)stack.push(item)
+  const navTrail=stack.slice(-60)
+  return {navTrail,navIndex:navTrail.length-1,view:item.view,
+    ...(item.id?{playlist:{kind:'custom' as const,id:item.id}}:{}),queueOpen:false,fullPlayer:false}
+}
+async function searchCatalog(query:string,page:number,scope:CatalogScope) {
+  const api=window.glass
+  if(scope==='audius')return api.collections.searchAudius(query,page)
+  if(scope==='navidrome')return api.collections.browse(query,page)
+  if(scope==='netease'){
+    const result=await api.netease.search(query,page)
+    return {songs:result.songs,page,hasMore:result.more}
+  }
+  if(scope==='local'){
+    const library=useStore.getState().library??await api.libraryScan()
+    const hits=library.files.filter(f=>[f.name,f.artist,f.album].join(' ').toLocaleLowerCase().includes(query.toLocaleLowerCase()))
+    return {page,hasMore:hits.length>page*80,songs:hits.slice((page-1)*80,page*80).map(f=>({
+      key:'local:'+f.filePath,name:f.name,artist:f.artist,durationMs:f.durationMs,album:f.album,origins:[]
+    })) as Song[]}
+  }
+  return api.search(query,page)
+}
 const restored = restoreQueue(localStorage)
 
 export const useStore = create<AppState>((set, get) => ({
-  view: 'stage',
+  view: 'home',
+  scope:'all',navTrail:[{view:'home'}],navIndex:0,
+  openList:id=>set(navigate(get(),{view:'playlist',id})),
+  go:delta=>{
+    const st=get(),i=st.navIndex+delta
+    const item=st.navTrail[i]
+    if(item)set({view:item.view,navIndex:i,fullPlayer:false,queueOpen:false,
+      ...(item.id?{playlist:{kind:'custom',id:item.id}}:{})})
+  },
   keyword: '',
   results: [],
   searching: false,
@@ -173,6 +215,13 @@ export const useStore = create<AppState>((set, get) => ({
   },
   ...restored,
   queueOpen:false,
+  reorderQueue:(from,to)=>{
+    const st=get()
+    if(from===to || !st.queue[from] || !st.queue[to])return
+    const queue=st.queue.slice()
+    queue.splice(to,0,...queue.splice(from,1))
+    set({queue,queueIdx:queue.indexOf(st.queue[st.queueIdx])})
+  },
   nextInQueue:song=>{
     const st=get()
     if(!st.current){void st.play(song,[song]);return}
@@ -205,12 +254,15 @@ export const useStore = create<AppState>((set, get) => ({
   manualBlocked: null,
   pinnedSourceId: null,
 
-  setView: (v) => set({ view: v,queueOpen:false, fullPlayer:false }),
+  setView:v=>{
+    if(v==='stage'){set({fullPlayer:true,queueOpen:false});return}
+    set(navigate(get(),{view:v==='discover'?'home':v}))
+  },
   setKeyword: (k) => set({ keyword: k }),
 
-  doSearch: async (kw) => {
+  doSearch: async (kw,scope=get().scope) => {
     const keyword = (kw ?? get().keyword).trim()
-    if (!keyword || (get().searching && get().keyword === keyword)) return
+    if (!keyword || (get().searching && get().keyword === keyword && get().scope===scope)) return
     const token = ++searchToken
     {
       // 搜索历史:去重置顶,最多 30 条
@@ -220,15 +272,16 @@ export const useStore = create<AppState>((set, get) => ({
       set({ searchHistory: clipped })
       try { localStorage.setItem('lisn-search-history', JSON.stringify(clipped)) } catch { /* 配额 */ }
     }
-    set({ searching: true, loadingMore: false, searched: true, keyword, searchError: null, results: [], page: 1, hasMore: false })
+    set({ scope,searching: true, loadingMore: false, searched: true, keyword, searchError: null, results: [], page: 1, hasMore: false })
     try {
-      const r = await window.glass.search(keyword, 1)
+      const r = await searchCatalog(keyword,1,scope)
       if (token !== searchToken) return
       set({ results: r.songs, searching: false, hasMore: r.hasMore, page: 1 })
       get().ensurePics(r.songs)
     } catch (e) {
       if (token !== searchToken) return
-      set({ searching: false, results: [], searchError: '搜索服务未响应，请检查网络或音源状态' })
+      const searchError=[...Object.values(catalogIssues),...Object.values(neteaseMessages)].find(m=>String(e).includes(m))
+      set({ searching:false,results:[],searchError:searchError??'检索服务暂时不可用，请稍后重试' })
     }
   },
 
@@ -238,7 +291,7 @@ export const useStore = create<AppState>((set, get) => ({
     const token = searchToken
     set({ loadingMore: true })
     try {
-      const r = await window.glass.search(st.keyword, st.page + 1)
+      const r = await searchCatalog(st.keyword,st.page+1,st.scope)
       if (token !== searchToken) return
       const results = mergeSearchPage(get().results, r.songs)
       set({ results, loadingMore: false, hasMore: r.hasMore, page: r.page })
@@ -314,7 +367,7 @@ export const useStore = create<AppState>((set, get) => ({
     const s = get().settings
     if (s) { const nextSettings = { ...s, playMode: next }; set({ settings: nextSettings }); void window.glass.patchSettings({ playMode: next }) }
   },
-  releaseNetEase: () => playback.releaseNetEase(),
+  releaseNetEase: provider => playback.releaseNetEase(provider),
   retryPlayback: () => playback.retry(),
   pause: () => playback.pause(),
   /** 本地文件播放:更新 current(此前遗漏导致歌词/封面串到上一首在线歌曲) */

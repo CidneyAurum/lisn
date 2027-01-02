@@ -3,7 +3,7 @@ import { useStore, getAudio } from '../stores/store'
 import { artworkUrls } from '../utils/artwork'
 import type { LibraryFile, Song } from '../types'
 
-export const localSong = (f:LibraryFile):Song => ({key:'local:'+f.filePath,name:f.name,artist:f.artist,origins:[]})
+export const localSong = (f:LibraryFile):Song => ({key:'local:'+f.filePath,name:f.name,artist:f.artist,album:f.album,durationMs:f.durationMs,origins:[]})
 export const clock = (time:number) => {
   const sec=Math.floor(Number.isFinite(time)?Math.max(0,time):0)
   return Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0')
@@ -23,7 +23,7 @@ export async function chooseMusic(kind:'folder'|'files') {
     const index=new Map(library.map(f=>[f.filePath,f]))
     const items=selected.map(p=>index.get(p)).filter((f):f is LibraryFile=>!!f).map(localSong)
     if(!items.length){s.showToast('未能读取音频，请检查文件位置');return}
-    s.setView('stage')
+    s.setView('library')
     await s.play(items[0],items)
   } catch {s.showToast('无法打开音频，请检查文件或目录权限')}
 }
@@ -73,10 +73,16 @@ export function useSession(){
     }))
     const offPl = window.glass.onPlaylistsChanged(list => useStore.setState({ playlists: list }))
     void useStore.getState().refreshPlaylists()
+    const offCatalog=window.glass.collections?.onRevoke?.(id=>useStore.getState().releaseNetEase(id))
     const offAccount = window.glass.netease?.onChange?.(s=>{
-      if (!s.connected) useStore.getState().releaseNetEase()
+      if (!s.connected) {
+        const player=useStore.getState()
+        const fromCloud=player.current?.origins.some(o=>o.providerId==='account:netease')
+        player.releaseNetEase()
+        if(fromCloud && (player.loading || player.playing))player.showToast('网易云连接已失效，请重新授权')
+      }
     })
-    return () => { offQueue(); offTray(); offSources(); offPl(); offOfficial(); offAccount?.() }
+    return () => { offQueue(); offTray(); offSources(); offPl(); offOfficial(); offAccount?.();offCatalog?.() }
   }, [refreshSources, refreshSettings, refreshDownloads])
 
   // 系统媒体会话(SMTC):媒体键 + 系统媒体浮层

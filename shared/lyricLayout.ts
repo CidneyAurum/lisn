@@ -11,6 +11,7 @@ export interface LyricBlock {
   rowCount:number
   glyphs:{ char:string; x:number; y:number }[]
   translation:{ text:string; baseline:number }[]
+  second:{char:string; x:number; baseline:number}[]
 }
 
 const segmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined,{granularity:'grapheme'}) : null
@@ -56,7 +57,7 @@ export function lyricBlock(line: Pick<LrcLine,'text'|'translation'>, maxWidth:nu
   for(let pass=0;;pass++) {
     const translationSize=size*.74
     const top=wrap(normal,size,width,Math.min(4,size*.09),measure)
-    const bottom=wrap(translated,translationSize,width,0,measure)
+    const bottom=wrap(translated,translationSize,width,Math.min(4,translationSize*.085),measure)
     const left=top.length*size*1.54
     const translateY=left+(bottom.length ? size*.13:0)
     const blockHeight=translateY+bottom.length*translationSize*1.4
@@ -73,7 +74,16 @@ export function lyricBlock(line: Pick<LrcLine,'text'|'translation'>, maxWidth:nu
         return glyph
       })
     })
-    return {size,translationSize,width:blockWidth,height:blockHeight,rowCount:top.length+bottom.length,glyphs,
+    const second=bottom.flatMap((row,i)=>{
+      let x=(blockWidth-row.width)*.5
+      const baseline=translateY+translationSize*(i*1.4+1)
+      return row.chars.map((char,index)=>{
+        const glyph={char, x, baseline}
+        x+=row.advances[index]
+        return glyph
+      })
+    })
+    return {size,translationSize,second,width:blockWidth,height:blockHeight,rowCount:top.length+bottom.length,glyphs,
       translation:bottom.map((row,i)=>({text:row.chars.join(''),baseline:translateY+translationSize*(i*1.4+1)}))}
   }
 }

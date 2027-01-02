@@ -20,6 +20,7 @@ const tone=fs.readFileSync(path.resolve(__dirname,'../../qa-local/tones/LISN - T
 fs.writeFileSync(path.join(home,'settings.json'),JSON.stringify({downloadDir:home,autoCheckUpdates:false,quality:'flac',lyricLanguage:'both'}))
 const calls=[],requests=[],site='https://fake.music.126.net/'
 const sample = {id:98123456,name:'Test signal',ar:[{name:'LISN QA'}],al:{name:'Offline set'},dt:40000}
+const many=Array.from({length:53},(_,i)=>({...sample,id:sample.id+i,name:i===0?'Test signal':'测试信号 '+(i+1)}))
 const ok=body=>({status:200,body:{code:200,...body}})
 const approved=site+'play'
 const offline=site+'download'
@@ -31,8 +32,12 @@ const fixture=async(name,data,options)=>{
   if (options.website) {assert.equal(typeof options.webFetch,'function');return ok({data:{account:null,profile:null}})}
   assert.equal(data.cookie.MUSIC_U,'mock-session-sentinel')
   if (name==='login_status')return ok({data:{account:{id:21},profile:{nickname:'LISN QA'}}})
-  if (name==='user_playlist')return ok({playlist:[{id:33,name:'Test collection',trackCount:1}],more:false})
+  if (name==='user_playlist')return ok({playlist:[{id:33,name:'Test collection',trackCount:53}],more:false})
   if (name==='playlist_track_all')return ok({songs:[sample]})
+  if (name==='playlist_detail')return ok({playlist:{trackIds:many.map(v=>({id:v.id}))}})
+  if (name==='song_detail')return ok({songs:many.filter(v=>data.ids.split(',').includes(String(v.id))).reverse()})
+  if (name==='likelist')return ok({ids:[sample.id]})
+  if (name==='user_cloud')return ok({count:1,data:[{simpleSong:sample}]})
   if (name==='cloudsearch')return ok({result:{songs:[sample],songCount:1}})
   if (name==='song_url_v1')return ok({data:[{code:200,id:sample.id,url:approved,type:'flac'}]})
   if (name==='song_download_url_v1')return ok({data:{code:200,id:sample.id,url:offline,type:'flac'}})
@@ -97,6 +102,8 @@ async function verifyBindings(){
    '/v3/song/detail':{songs:[sample]},
    '/song/enhance/player/url/v1':{data:[{code:200,id:sample.id,url:approved,type:'flac'}]},
    '/song/enhance/download/url/v1':{data:{code:200,id:sample.id,url:offline,type:'flac'}},
+   '/song/like/get':{ids:[sample.id]},
+   '/v1/cloud/get':{data:[{simpleSong:sample}],count:1},
    '/song/lyric':{lrc:{lyric:'[00:00]QA'}},
    '/logout':{}
  }
@@ -128,6 +135,10 @@ async function verifyBindings(){
    assert.equal(state.body.data.account.id,21)
    assert.equal((await api('user_playlist',params,{})).body.playlist.length,1)
    assert.equal((await api('playlist_track_all',{...params,id:33},{})).body.songs[0].id,sample.id)
+   assert.equal((await api('playlist_detail',{...params,id:33},{})).body.playlist.trackIds[0].id,sample.id)
+   assert.equal((await api('song_detail',{...params,ids:String(sample.id)},{})).body.songs[0].id,sample.id)
+   assert.equal((await api('likelist',params,{})).body.ids[0],sample.id)
+   assert.equal((await api('user_cloud',params,{})).body.count,1)
    assert.equal((await api('song_url_v1',params,{})).body.data[0].url,approved)
    assert.equal((await api('song_download_url_v1',params,{})).body.data.url,offline)
    assert((await api('lyric',params,{})).body.lrc.lyric)
@@ -153,10 +164,23 @@ async function inspect(){
  assert(safe)
  const file=path.join(home,'accounts','netease.dat')
  if(fs.existsSync(file))assert(!fs.readFileSync(file).includes('sentinel'))
+ await run("(()=>{const e=document.querySelector('.cloud-search input');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'Test');e.dispatchEvent(new Event('input',{bubbles:true}))})();true")
+ await click('.cloud-search button.primary')
+ await until("document.body.innerText.includes('Test signal')",'authenticated search')
+ await click('.cloud-links button:nth-child(2)')
+ await until("document.body.innerText.includes('Test signal')",'likes')
+ await click('.cloud-links button:nth-child(3)')
+ await until("document.body.innerText.includes('Test signal')",'cloud')
+ await click('.cloud-links button:first-child')
  await click('.cloud-lists button')
  await until("document.body.innerText.includes('Test signal')",'tracks')
  await picture('tracks')
- await click('.song-actions [title="播放"]')
+ assert.equal(await run("document.querySelectorAll('.cloud-view .song-row').length"),50)
+ await click('.play-all')
+ await until("S().queue.length===53 && S().queueIdx===0",'play all pages')
+ assert.deepEqual(await run("S().queue.map(s=>s.origins[0].songId)"),many.map(v=>String(v.id)))
+ assert.equal(calls.filter(n=>n==='playlist_detail').length,1)
+ console.log('PASS 网易云 53 首歌单跨页排回原顺序，完整队列仅请求一次索引')
  await until("S().playing && S().resolveInfo?.providerId==='account:netease' && __audio.currentTime>1 && __audio.webkitAudioDecodedByteCount>0",'real local decoding')
  await run("localStorage.setItem('lisn:motion','off');S().pause();S().setFullPlayer(true);true")
  await until("document.querySelector('.lrc-translation')?.innerText==='测试一'",'translated line')

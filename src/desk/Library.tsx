@@ -1,3 +1,4 @@
+import {Artwork} from '../components/Artwork'
 import { useEffect, useMemo, useState } from 'react'
 import { Cloud, Download, FolderOpen, FolderPlus, HardDrive, ListPlus, Loader2, Music, Pencil, Play, Plus, Radio, RefreshCw, Search, Trash2, X } from 'lucide-react'
 import { useStore, type View } from '../stores/store'
@@ -65,6 +66,11 @@ export function Library({view}:{view:View}){
         <button className="icon-btn danger" title="删除歌单" onClick={()=>useStore.setState({playlistAction:{kind:'delete',playlist:pl}})}><Trash2/></button>
       </>}
     </PageHeading>
+    {pl&&<div className="playlist-info">
+      <Artwork src={pl.cover} song={pl.songs.find(v=>v.picUrl)} fallback={<Music size={32}/>}/>
+      <div><b>{pl.songs.length} 首歌曲</b><p>{pl.songs.slice(0,3).map(v=>v.artist).join(' · ')||'还没有歌曲'}</p></div>
+      <button className="plain" onClick={()=>s.setView('shelf')}>所有歌单</button>
+    </div>}
     {local&&showDirs&&library&&<div className="prefs-block refs">
       <p className="hint">下载目录 · {library.dir}</p>
       {[...library.folders??[],...library.singles??[]].map(p=><div key={p} className="ref"><span title={p} className="truncate">{p}</span>
@@ -85,17 +91,26 @@ export function Library({view}:{view:View}){
 }
 
 export function SearchPage(){
-  const {results,keyword,searched,searching,hasMore,loadingMore,searchError,searchHistory,sources}=useStore()
+  const {results,keyword,searched,searching,hasMore,loadingMore,searchError,searchHistory,sources,scope}=useStore()
   const [platform,choose]=useState('')
-  useEffect(()=>choose(''),[keyword])
+  useEffect(()=>choose(''),[keyword,scope])
   const ready=sources?.providers?.some(p=>p.caps.supportsSearch||p.id==='lx:pack-xinglan')
   const songs=useMemo(()=>platform?results.filter(s=>s.origins.some(o=>o.platform===platform)):results,[results,platform])
   const s=useStore.getState()
   return <section className="page">
-    <PageHeading kicker="SEARCH" title={searched?'“'+keyword+'”':'在线搜索'}>
+    <PageHeading kicker="SEARCH" title={searched?'“'+keyword+'”':({audius:'Audius 独立音乐',local:'本地搜索',navidrome:'私人曲库',netease:'网易云搜索',all:'搜索音乐'})[scope]}>
       <button className="mini-btn" onClick={()=>s.setView('sources')}><Radio size={16}/>管理音源</button>
     </PageHeading>
-    {!ready&&<div className="callout"><Cloud size={25}/><div><b>连接你的音乐</b><p>可直接登录网易云，或自行启用第三方检索和播放脚本。</p></div>
+    <div className="tabs search-tabs">
+      {(['all','local','netease','audius','navidrome'] as const).map((v,i)=><button key={v} aria-pressed={scope===v} onClick={()=>{
+        if(searched&&keyword)void s.doSearch(keyword,v)
+        else{useStore.setState({scope:v});document.querySelector<HTMLInputElement>('.top-search input')?.focus()}
+      }}>{['综合','本地','网易云','Audius','私人曲库'][i]}</button>)}
+    </div>
+    {scope==='audius'&&<p className="hint">Audius · 仅显示开放完整串流的公开曲目，地区及权限由平台决定。</p>}
+    {scope==='netease'&&<p className="hint"><button className="plain" onClick={()=>s.setView('netease')}>打开网易云账号与歌单 <Radio size={13}/></button></p>}
+    {scope==='navidrome'&&<p className="hint"><button className="plain" onClick={()=>s.setView('server')}>管理私人曲库</button></p>}
+    {!ready&&scope==='all'&&<div className="callout"><Cloud size={25}/><div><b>连接你的音乐</b><p>可直接登录网易云，或自行启用第三方检索和播放脚本。</p></div>
       <button className="mini-btn primary" onClick={()=>s.setView('netease')}>我的网易云</button><button className="mini-btn" onClick={()=>s.setView('sources')}>选择音源</button></div>}
     {!searched&&<div className="query-history"><h3>搜索历史</h3>
       {searchHistory.length?<> {searchHistory.map(q=><button key={q} className="mini-btn" onClick={()=>void s.doSearch(q)}>{q}</button>)}
@@ -103,7 +118,7 @@ export function SearchPage(){
     {searching?<div className="empty"><Loader2 className="spin"/>正在检索</div>:searched&&results.length?<><div className="collection-commands">
       <button className="mini-btn primary" disabled={!songs.length} onClick={()=>void s.play(songs[0],songs)}><Play size={15}/>播放全部</button>
       <button className="mini-btn" disabled={!songs.length} onClick={()=>useStore.setState({playlistAction:{kind:'save',songs,keyword}})}><ListPlus size={16}/>存为歌单</button>
-      <div className="spacer"/><div className="segments">{[['','全部'],['wy','网易云'],['tx','QQ 音乐'],['kw','酷我'],['kg','酷狗']].filter(([id])=>!id||results.some(r=>r.origins.some(o=>o.platform===id))).map(([id,n])=>
+      <div className="spacer"/><div className="segments">{[['','全部'],['wy','网易云'],['tx','QQ 音乐'],['kw','酷我'],['kg','酷狗'],['audius','Audius']].filter(([id])=>!id||results.some(r=>r.origins.some(o=>o.platform===id))).map(([id,n])=>
         <button key={id} aria-pressed={platform===id} onClick={()=>choose(id)}>{n}</button>)}</div></div>
       <SongTable songs={songs}/>
       {hasMore&&<button disabled={loadingMore} onClick={()=>void s.loadMore()} className="mini-btn more">{loadingMore?'加载中…':'加载下一页'}</button>}</>:

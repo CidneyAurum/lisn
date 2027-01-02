@@ -1,3 +1,4 @@
+import {catalogIssues} from '../../shared/collections'
 import { NETEASE_ID, neteaseMessages } from '../../shared/netease'
 import type { Song } from '../types'
 import { implausibleDuration } from '../../shared/mediaValidation'
@@ -38,7 +39,7 @@ class MediaFailure extends Error {
 function classify(error: unknown, local: boolean): FailureKind {
   if (error instanceof MediaFailure) return error.kind
   const message = String(error)
-  if (/AccountError/.test(message) || Object.values(neteaseMessages).some(m=>message.includes(m))) return 'account'
+  if (/AccountError|CatalogError/.test(message) || [...Object.values(catalogIssues),...Object.values(neteaseMessages)].some(m=>message.includes(m))) return 'account'
   if (/manual-blocked|锁定音源|指定音源/.test(message)) return 'locked'
   if (/Timeout|超时/i.test(message)) return 'timeout'
   if (/NotAllowedError/.test(message)) return 'device'
@@ -342,10 +343,10 @@ export class PlaybackController {
     this.audio.pause()
   }
 
-  releaseNetEase() {
+  releaseNetEase(provider:string=NETEASE_ID) {
     const state=this.read()
-    if (this.active?.providerId!==NETEASE_ID && state.resolveInfo?.providerId!==NETEASE_ID &&
-      !state.current?.origins?.some(o=>o.providerId===NETEASE_ID)) return
+    if (this.active?.providerId!==provider && state.resolveInfo?.providerId!==provider &&
+      !state.current?.origins?.some(o=>o.providerId===provider)) return
     this.pause()
     this.active=null
     this.loadedKey=null
@@ -365,7 +366,7 @@ export class PlaybackController {
       blocked ? 'locked' : isLocal(song) ? 'local' : kind
     this.write({ playing: false, loading: false, stage: 'failed', manualBlocked: blocked ? song : null,
       playbackError: reason, error: (reason==='account' &&
-        Object.values(neteaseMessages).find(m=>String(error).includes(m))) || failureLabel[reason] })
+        [...Object.values(catalogIssues),...Object.values(neteaseMessages)].find(m=>String(error).includes(m))) || failureLabel[reason] })
     this.trace('stopped reason=' + reason)
   }
 

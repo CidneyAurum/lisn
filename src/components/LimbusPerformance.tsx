@@ -1,3 +1,5 @@
+import {visualClock} from '../utils/visualClock'
+import { glyphOffset } from '../../shared/lyricMotion'
 import { lyricBlock, visibleGlyphs, type LyricBlock } from '../../shared/lyricLayout'
 import { useEffect, useRef } from 'react'
 import type { LrcLine } from '../utils/lrc'
@@ -29,9 +31,10 @@ interface Props {
   color?:string
   stroke?:string
   zoom?: number
+  shake?: number
 }
 
-export function LimbusPerformance({ lines, getPositionSec, onSeek, color=TEXT_COLOR, stroke=STROKE_COLOR,zoom=1 }: Props) {
+export function LimbusPerformance({ lines, getPositionSec, onSeek, color=TEXT_COLOR, stroke=STROKE_COLOR,zoom=1,shake=1 }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const propsRef = useRef({ lines, getPositionSec, onSeek })
   propsRef.current = { lines, getPositionSec, onSeek }
@@ -42,7 +45,7 @@ export function LimbusPerformance({ lines, getPositionSec, onSeek, color=TEXT_CO
     const ctx = canvas.getContext('2d')
     if (!ctx) return
 
-    let raf = 0
+    const clock=visualClock()
     let stopped = false
 
     const resize = () => {
@@ -63,7 +66,6 @@ export function LimbusPerformance({ lines, getPositionSec, onSeek, color=TEXT_CO
     const fading: FadingLine[] = []
     let lastLineIdx = -1
     let renderedLines: LrcLine[] | null = null
-    let shakeSeed: number[] = []
     let activeBlock: LyricBlock | undefined
     let blockKey = ''
     let priorTime = -1
@@ -88,7 +90,7 @@ export function LimbusPerformance({ lines, getPositionSec, onSeek, color=TEXT_CO
       const now = performance.now()
       const posMs = getPositionSec() * 1000
       if (priorTime===posMs && priorWidth===W && priorHeight===H && !fading.length) {
-        raf=requestAnimationFrame(render)
+        clock.next(render)
         return
       }
       priorTime=posMs;priorWidth=W;priorHeight=H
@@ -164,7 +166,6 @@ export function LimbusPerformance({ lines, getPositionSec, onSeek, color=TEXT_CO
             setFont(px)
             return ctx.measureText(ch).width
           })
-          shakeSeed=activeBlock.glyphs.map(()=>Math.random()*Math.PI*2)
           canvas.dataset.renderedRows=String(activeBlock.rowCount)
           blockKey=key
         }
@@ -177,8 +178,7 @@ export function LimbusPerformance({ lines, getPositionSec, onSeek, color=TEXT_CO
         for (const [i,glyph] of b.glyphs.entries()) {
           const x=left+glyph.x
           const y=top+glyph.y+b.size
-          const jx = Math.sin(now / 90 + shakeSeed[i] * 7) * Math.min(1.7,b.size*.035)
-          const jy = Math.cos(now / 110 + shakeSeed[i] * 11) * Math.min(1.2,b.size*.03)
+          const {x:jx,y:jy}=glyphOffset(i,posMs,b.size,shake)
           if (i < shown) {
             ctx.save()
             ctx.globalAlpha = 0.85
@@ -199,30 +199,33 @@ export function LimbusPerformance({ lines, getPositionSec, onSeek, color=TEXT_CO
             ctx.restore()
           }
         }
-        if (b.translation.length) {
+        if (b.second.length) {
           ctx.save()
           setFont(b.translationSize)
-          ctx.textAlign = 'center'
+          ctx.textAlign = 'left'
           ctx.textBaseline = 'alphabetic'
-          ctx.fillStyle = '#f3deac'
-          ctx.shadowColor = '#0a0a0a'
-          ctx.shadowBlur = 6
-          for (const row of b.translation) ctx.fillText(row.text,W/2,top+row.baseline,b.width)
+          ctx.fillStyle = color
+          ctx.shadowColor = '#090811'
+          ctx.shadowBlur = 4
+          for (const [i,g] of b.second.entries()){
+            const delta=glyphOffset(i,posMs,b.translationSize,shake,1)
+            ctx.fillText(g.char,left+g.x+delta.x,top+g.baseline+delta.y)
+          }
           ctx.restore()
         }
       }
 
-      raf = requestAnimationFrame(render)
+      clock.next(render)
     }
 
-    raf = requestAnimationFrame(render)
+    clock.next(render)
 
     return () => {
       stopped = true
-      cancelAnimationFrame(raf)
+      clock.cancel()
       ro.disconnect()
     }
-  }, [color,stroke,zoom])
+  }, [color,stroke,zoom,shake])
 
   // 点击左/右半区 = 上一行/下一行起点
   const handleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {

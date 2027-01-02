@@ -1,3 +1,5 @@
+import {AUDIUS,DISK,NAV} from '../../shared/collections'
+import {NETEASE_ID} from '../../shared/netease'
 import { useState } from 'react'
 import { Cloud, ChevronRight, Folder, Loader2, Pin, Plus, Radio, RefreshCw, RotateCcw, ShieldCheck } from 'lucide-react'
 import { PageHeading } from './Library'
@@ -63,6 +65,8 @@ export function Preferences({sourcesOnly=false}:{sourcesOnly?:boolean}){
       <div className="setting"><div><b>首选音质</b><p>在线资源按平台实际返回的音质播放</p></div>
         <div className="segments">{(['128k','320k','flac'] as const).map(v=>
           <button key={v} aria-pressed={s.quality===v} onClick={()=>s.setQuality(v)}>{v.toUpperCase()}</button>)}</div></div>
+      <div className="setting"><div><b>优先使用本地文件</b><p>只有曲名、歌手和录音版本唯一吻合才优先播放本机文件</p></div>
+        <button className="switch" role="switch" aria-label="优先本地文件" aria-checked={settings.preferLibrary!==false} onClick={()=>void patch({preferLibrary:settings.preferLibrary===false})}/></div>
       <div className="setting"><div><b>同曲恢复</b><p>超时或内容异常时，只查找同一版本的其他可用地址</p></div>
         <button className="switch" role="switch" aria-label="同曲恢复" aria-checked={settings.reliablePlayback!==false} onClick={()=>void patch({reliablePlayback:settings.reliablePlayback===false})}/></div>
       <div className="setting"><div><b>下载目录</b><p title={settings.downloadDir}>{settings.downloadDir}</p></div>
@@ -78,16 +82,30 @@ export function Preferences({sourcesOnly=false}:{sourcesOnly?:boolean}){
   </section>
   return <section className="page">
     <PageHeading kicker="SOURCES" title="音源与账号"><button className="mini-btn" disabled={!!busy} onClick={()=>void job('刷新',s.refreshSources)}><RefreshCw size={15}/>刷新</button></PageHeading>
-    <div className="callout"><Cloud/><div><b>我的网易云</b><p>使用账号权限浏览、播放和下载。登录信息与脚本隔离。</p></div>
-      <button className="mini-btn primary" onClick={()=>s.setView('netease')}>进入网易云</button><OfficialButton target={{site:'tx'}}/></div>
-    <h3 className="section-title">播放选择</h3>
+    <div className="service-grid">
+      <div className="service-block ncm"><h3><Cloud size={19}/>网易云音乐</h3>
+        <p>使用你自己的账号，歌单、云盘和串流权限分别核验。</p>
+        <button className="mini-btn" onClick={()=>s.setView('netease')}>{snapshot.providers.some(p=>p.id===NETEASE_ID)?'核验账号与查看歌单':'扫码连接'}</button>
+      </div>
+      <div className="service-block"><h3><Radio size={19}/>Audius</h3>
+        <p>官方公开目录，曲目开放完整串流时才播放。</p>
+        <div><button disabled={settings.audius===false} className="mini-btn" onClick={()=>{
+          useStore.setState({scope:'audius',searched:false,results:[],keyword:''});s.setView('search')
+        }}>搜索曲库</button><button role="switch" aria-label="启用 Audius" aria-checked={settings.audius!==false} className="switch" onClick={()=>void job('Audius',()=>api.collections.audiusEnabled(settings.audius===false))}/></div>
+      </div>
+      <div className="service-block"><h3><Folder size={19}/>Navidrome</h3><p>从你的私人服务器读取歌曲和歌单，按需启用同曲匹配。</p>
+        <button className="mini-btn" onClick={()=>s.setView('server')}>{snapshot.providers.some(p=>p.id===NAV)?'浏览私人曲库':'连接服务器'}</button></div>
+    </div>
+        <h3 className="section-title">播放选择</h3>
     <div className="prefs-block">
       <button className={'provider'+(!pinned?' selected':'')} onClick={()=>void choose(null)}>
-        <Radio size={21}/><span><b>自动选择</b><small>优先授权账号与最近可用的来源</small></span><i/></button>
-      {snapshot.providers.filter(p=>!p.caps.metadataOnly).map(p=><button key={p.id} className={'provider'+(pinned===p.id?' selected':'')} onClick={()=>void choose(p.id)}>
+        <Radio size={21}/><span><b>自动选择</b><small>优先同版本地文件与已授权曲库，失败时保留当前歌曲</small></span><i/></button>
+      {snapshot.providers.filter(p=>!p.caps.metadataOnly && p.id!==DISK).map(p=><button key={p.id} className={'provider'+(pinned===p.id?' selected':'')} onClick={()=>void choose(p.id)}>
         <Pin size={19}/><span><b>{p.name}</b><small>{p.health.lastPlaybackOk && p.health.lastPlaybackOk>(p.health.lastPlaybackFailure??0)?'本次会话有播放记录':
           p.health.lastPlaybackFailure?'上次起播失败':'尚无播放记录'}</small></span><i/></button>)}
     </div>
+    <p className="hint">星澜为一个播放扩展。网易云与 QQ 的检索扩展仅提供曲目信息。网页播放由官网控制。</p>
+    <div className="official-actions"><OfficialButton target={{site:'wy'}}/><OfficialButton target={{site:'tx'}}/></div>
     <h3 className="section-title"><ShieldCheck size={17}/>扩展与检索</h3>
     <p className="hint">启用后下载固定版本、核对摘要并运行第三方脚本。检索命中不代表可以播放，仅使用你有权访问的服务。</p>
     <div className="source-intro">
@@ -104,7 +122,7 @@ export function Preferences({sourcesOnly=false}:{sourcesOnly?:boolean}){
     {busy?<div className="hint"><Loader2 className="spin" size={16}/>正在处理…</div>:note&&<p role="status" className="hint">{note}</p>}
     <div className="prefs-block">
     {scripts.map(row=><div className="setting" key={row.key}><div><b>{row.name}</b>
-      <p>{row.family==='mf'?'MusicFree':row.family.toUpperCase()} · {!row.enabled?'已关闭':row.loaded?'已加载':'加载失败'}</p></div>
+      <p>{row.family==='mf'?'MusicFree · 仅检索和歌词':row.family.toUpperCase()+' · 播放'} · {!row.enabled?'已关闭':row.loaded?'已加载':'加载失败'}</p></div>
       {'canRollback' in row&&row.canRollback&&<button className="icon-btn" title="回退" disabled={!!busy} onClick={()=>void job('回退',()=>api.rollbackSource(row.key))}><RotateCcw/></button>}
       <button className="switch" role="switch" aria-label={'启用'+row.name} aria-checked={!!row.enabled} disabled={!!busy}
         onClick={()=>void job(row.key,async()=>{await (row.family==='lx'?api.setLxEnabled:row.family==='mf'?api.setMfEnabled:api.setHttpEnabled)(row.id,!row.enabled)})}/>

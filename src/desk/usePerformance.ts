@@ -6,10 +6,10 @@ import { useLyricsState } from '../hooks/useSongLyrics'
 import type { Settings } from '../types'
 
 export type Look=NonNullable<Settings['limbus']>
-export const defaults:Look={fontSize:43,color:'#fffae8',stroke:'#d6922f',position:'bottom',glow:true}
+export const defaults:Look={shake:1,fontSize:43,color:'#fffae8',stroke:'#d6922f',position:'bottom',glow:true}
 // Text only. Previewing the desktop layer never changes the audio or the queue.
 const example:LrcLine[]=[
-  {timeMs:0,text:'Last train at dusk',translation:'黄昏的末班车'},
+  {timeMs:0,text:'Wind by the lake',translation:'清风轻拂过湖面'},
   {timeMs:2600,text:'Window seat · No. 07',translation:'靠窗座位 · 七号'},
   {timeMs:5400,text:'Next stop, daylight',translation:'下一站，天明'}
 ]

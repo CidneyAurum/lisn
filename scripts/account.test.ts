@@ -101,7 +101,7 @@ test('播放和下载各调对应接口，核验具体曲目、媒体类型、�
 })
 test('账号过期或试听不能退回未授权音乐源，也不能把播放地址拿来下载',async()=>{
   let leaked=0
-  const service=new NeteaseAccount(async name=>name==='song_url_v1'?ok({data:[{...item('x'),freeTrialInfo:{}}]}):ok({code:301}),box(web))
+  const service=new NeteaseAccount(async name=>name==='login_status'?access():name==='song_url_v1'?ok({data:[{...item('x'),freeTrialInfo:{}}]}):ok({code:301}),box(web))
   const sources=new SourceRegistry({entries:[],resolveOrder:[]} as any,undefined,service)
   sources.providers=[{id:'old',resolveUrl:async()=>{leaked++;return 'https://example.invalid'}} as any]
   await assert.rejects(sources.resolveUrl(track,'128k'),/试听/)
@@ -155,7 +155,8 @@ test('星澜不同平台独立调度，首个慢请求不会阻止第二个平�
 test('上游拒绝 Promise 或曲目授权失效时注销，原始错误不得进入 UI',async()=>{
   for(const mode of ['reject','row']) {
     const saved=box(web)
-    const account = new NeteaseAccount(async()=>{
+    const account = new NeteaseAccount(async name=>{
+      if(name==='login_status')return access()
       if(mode==='reject')throw {status:301,body:{code:301,message:'hidden'}}
       return ok({data:[{id:12345,code:301}]})
     },saved)
@@ -165,7 +166,7 @@ test('上游拒绝 Promise 或曲目授权失效时注销，原始错误不得�
   }
 })
 test('账号曲目不把名称、歌手、编号外发给社区歌词和封面插件',async()=>{
-  const service=new NeteaseAccount(async()=>ok({lrc:{lyric:''}}),box(web))
+  const service=new NeteaseAccount(async name=>name==='login_status'?access():ok({lrc:{lyric:''}}),box(web))
   let calls=0
   const reg=new SourceRegistry({entries:[],resolveOrder:[]} as any,undefined,service)
   reg.providers=[{id:'test',health:{status:'ok'},caps:{platforms:['wy'],metadataOnly:true},
@@ -194,4 +195,47 @@ test('快句在下句前显示完整，间奏不拉长逐字时间，反向拖�
   assert.equal(visibleGlyphs(5,401,24000),5)
   assert.equal(visibleGlyphs(5,-1,2200),0)
   assert.equal(visibleGlyphs(0,200),0)
+})
+
+test('恢复时核验账号身份，网络中断不删除有效凭据，换号立即断开',async()=>{
+  let result='offline', accessCount=0
+  const storage=box(web)
+  const api=new NeteaseAccount(async n=>{
+    assert.equal(n,'login_status');accessCount++
+    if(result==='offline')throw new Error('temporary')
+    if(result==='changed')return ok({data:{account:{id:77}}})
+    return access()
+  },storage)
+  await assert.rejects(api.verify(),/暂时无法连接/)
+  assert(storage.load())
+  result='ok'
+  const [a,b]=await Promise.all([api.verify(),api.verify()])
+  assert(a.connected&&a.verified&&b.connected)
+  assert.equal(accessCount,2)
+  result='changed'
+  await assert.rejects(api.verify(),/账号已变更/)
+  assert.equal(api.state().connected,false)
+  assert(!storage.load())
+})
+test('网易云按歌单编号顺序排回分页，缺失条目单独统计，云盘与喜欢可独立读取',async()=>{
+  const ids=Array.from({length:54},(_,i)=>i+101)
+  let playlistRequests=0
+  const api=new NeteaseAccount(async (n,p)=>{
+    if(n==='login_status')return access()
+    if(n==='playlist_detail'){playlistRequests++;return ok({playlist:{trackIds:ids.map(id=>({id}))}})}
+    if(n==='likelist')return ok({ids:[124,136]})
+    if(n==='user_cloud')return ok({count:1,data:[{songId:534,songName:'Test upload',artist:'QA'}]})
+    if(n==='song_detail')return ok({songs:String(p.ids).split(',').reverse().map(Number).filter(x=>x!==112).map(id=>({...row,id}))})
+    throw Error('unexpected')
+  },box(web))
+  const page=await api.collection('11',1)
+  assert.equal(page.total,54)
+  assert.equal(page.unavailable,1)
+  assert(page.more)
+  assert.deepEqual(page.songs.map(s=>s.origins[0].songId),ids.slice(0,50).filter(x=>x!==112).map(String))
+  const last=await api.collection('11',2)
+  assert.equal(last.songs.length,4);assert(!last.more)
+  assert.equal(playlistRequests,1)
+  assert.equal((await api.collection('liked',1)).songs.length,2)
+  assert.equal((await api.collection('cloud',1)).songs[0].key,'netease:534')
 })
